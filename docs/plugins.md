@@ -1,0 +1,117 @@
+# Writing a plugin for sx
+
+A plugin is a program that sx starts and talks to.
+It can be written in any language.
+This guide is for the person who writes one.
+It grows with each thing a plugin can do.
+
+## Contents
+
+- [How sx talks to a plugin](#how-sx-talks-to-a-plugin)
+- [The handshake](#the-handshake)
+- [Messages](#messages)
+- [Errors, limits and time](#errors-limits-and-time)
+
+## How sx talks to a plugin
+
+A plugin is a command.
+sx starts it, sends it requests, reads its replies, and stops it.
+One run is short and keeps no state.
+
+Each message is one line of JSON, ended by a newline.
+sx writes requests on the plugin's stdin and reads replies from its stdout.
+Every message has these fields:
+
+- `v`: the version of the message format. It is `1` today.
+- `id`: a number. A reply has the `id` of its request.
+- `type`: the kind of message.
+
+Fields that sx does not know are ignored, so a plugin can add its own.
+
+The command is an argument list. sx never gives it to a shell.
+A command such as `ssh box my-plugin` runs the plugin on another machine.
+The lines then travel through ssh.
+
+The plugin gets a short environment.
+It has `PATH`, the home directory variables, `SX_PLUGIN_NAME`, `SX_PROTOCOL` and `SX_HOME` (the config directory of sx).
+It does not get the rest of the environment of sx, for example `SSH_AUTH_SOCK`.
+
+Write logs on stderr.
+sx keeps the first 64 KiB of stderr to show to the user. It never reads stderr as messages.
+Never write anything but messages on stdout.
+A line before the first reply that does not start with `{` is skipped, so a login banner does no harm.
+After the first reply, every line must be a message.
+
+## The handshake
+
+sx always sends `hello` first.
+
+```json
+{"v":1,"id":1,"type":"hello","sx_version":"0.6.0","protocols":[1],"transports":["stdio"]}
+```
+
+The plugin answers with the same `id`.
+
+```json
+{"v":1,"id":1,"type":"hello","protocol":1,"name":"inventory","version":"1.2.0","caps":["hosts"],"transports":["stdio"]}
+```
+
+- `protocol` is the version that the plugin chose from `protocols`. If sx does not know it, the run stops.
+- `name` and `version` say what the plugin is.
+- `caps` lists what the plugin can do.
+  The user approves them.
+
+A plugin may answer `hello` with an `error` message to refuse the run.
+
+## Messages
+
+Each request after `hello` gets one reply with the same `id`.
+A plugin must answer the request types it does not know with an `error` whose `code` is `unsupported`.
+
+### hosts
+
+sx sends:
+
+```json
+{"v":1,"id":2,"type":"hosts"}
+```
+
+The plugin answers:
+
+```json
+{"v":1,"id":2,"type":"hosts","hosts":[
+  {"alias":"web1","hostname":"10.0.0.1","user":"deploy","port":2222,"tags":["prod"],"meta":{"region":"eu"}},
+  {"alias":"db1","hidden":true,"patch":true}
+]}
+```
+
+Only `alias` is required. The fields of a host are:
+
+| Field | Meaning |
+|---|---|
+| `alias` | The name that ssh gets. |
+| `id` | A name that stays the same when the alias changes. It is the alias when missing. |
+| `hostname`, `user`, `port` | Passed to ssh. |
+| `tags` | Words that the user can search for. |
+| `meta` | Text fields that sx shows next to the host. |
+| `hidden` | The host is left out of the list. |
+| `patch` | The item changes the host that has this alias. It does not add a host. |
+
+## Errors, limits and time
+
+A plugin can answer any request with an error.
+
+```json
+{"v":1,"id":2,"type":"error","code":"internal","message":"the inventory is down"}
+```
+
+`code` is one of `bad_request`, `unsupported`, `internal` and `denied`.
+
+sx stops the run and ends the plugin when:
+
+- the plugin does not answer before the timeout,
+- a line is longer than 4 MiB,
+- a line is not valid JSON, has a type that sx does not know, or has the wrong `v` or `id`,
+- the plugin ends or closes stdout before it answers.
+
+When a run fails, sx tells the user and goes on. A broken plugin never stops sx from connecting.

@@ -7,6 +7,7 @@ mod highlight;
 mod history;
 mod log;
 mod payload;
+mod plugin;
 mod prompt;
 mod ssh_config;
 mod tui;
