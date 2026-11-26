@@ -7,6 +7,7 @@
 // The commands and the screens that use this module come in the next commits.
 #![allow(dead_code)]
 
+pub mod cmd;
 pub mod proto;
 pub mod spec;
 pub mod transport;
@@ -14,7 +15,17 @@ pub mod trust;
 
 pub use spec::PluginSpec;
 
+/// The transport that runs the command of a plugin.
+pub fn transport_for(name: &str, spec: &PluginSpec, home: &std::path::Path) -> transport::StdioTransport {
+    let mut t = transport::StdioTransport::new(name, spec.command.clone());
+    t.home = Some(home.to_path_buf());
+    t.pass_env = spec.pass_env.clone();
+    t
+}
+
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod trust_tests;
+#[cfg(test)]
+mod cmd_tests;

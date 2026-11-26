@@ -12,6 +12,7 @@ It grows with each thing a plugin can do.
 - [Messages](#messages)
 - [Errors, limits and time](#errors-limits-and-time)
 - [Trust and approval](#trust-and-approval)
+- [The commands of the user](#the-commands-of-the-user)
 
 ## How sx talks to a plugin
 
@@ -141,3 +142,24 @@ sx computes it from the content. It never takes a hash from a plugin.
 When the content changes, the hash differs from `approved_hash`.
 The plugin then needs a new approval, and the old content stays in use until then.
 A change to hosts or to their `tags` and `meta` does not need a new approval.
+
+## The commands of the user
+
+The user manages plugins with `sx plugin`:
+
+| Command | What it does |
+|---|---|
+| `sx plugin add <name> -- <command> [args]` | Saves the plugin. It is off. |
+| `sx plugin enable <name> [--yes]` | Starts the plugin once and shows its name, its version and its capabilities. It turns the plugin on when the user agrees. |
+| `sx plugin status [name]` | Starts the plugin and shows what it offers and which capabilities are approved. It also shows the first lines of its stderr. |
+| `sx plugin list` | Shows the saved plugins and if they are on. |
+| `sx plugin disable <name>` | Turns the plugin off and forgets what the user approved. |
+| `sx plugin remove <name>` | Deletes the saved plugin. |
+
+`enable` and `status` run only the handshake today.
+Use `status` while you write a plugin: it shows an error with the reason when the plugin fails,
+and it shows what the plugin wrote on stderr.
+
+On Windows, sx starts the program that the first word of `command` names.
+A program that is a script with no `.exe` name, such as a shim, must be started through its interpreter.
+Give the full path of the interpreter, and the script as an argument.

@@ -25,11 +25,33 @@ fn complete(line: &str) -> Vec<String> {
 
 #[test]
 fn the_first_word_is_a_host_a_subcommand_or_a_flag() {
-    assert_eq!(complete(""), ["bastion", "db", "init", "web", "web2"]);
+    assert_eq!(complete(""), ["bastion", "db", "init", "plugin", "web", "web2"]);
     assert_eq!(complete("we"), ["web", "web2"]);
     assert_eq!(complete("i"), ["init"]);
+    assert_eq!(complete("pl"), ["plugin"]);
     assert_eq!(complete("--o"), ["--options"]);
     assert_eq!(complete("--"), ["--dry-run", "--help", "--options", "--version"]);
+}
+
+#[test]
+fn plugin_completes_its_subcommands_and_the_saved_names() {
+    let mut c = cfg();
+    c.plugins.insert("inventory".into(), Default::default());
+    c.plugins.insert("tools".into(), Default::default());
+    let run = |line: &str| {
+        let mut words: Vec<String> = line.split_whitespace().map(String::from).collect();
+        if line.ends_with(' ') {
+            words.push(String::new());
+        }
+        candidates(&words, &hosts(), &c)
+    };
+    assert_eq!(run("plugin "), ["add", "disable", "enable", "list", "remove", "status"]);
+    assert_eq!(run("plugin st"), ["status"]);
+    assert_eq!(run("plugin enable "), ["inventory", "tools"]);
+    assert_eq!(run("plugin remove i"), ["inventory"]);
+    assert_eq!(run("plugin enable tools "), ["--yes"]);
+    assert!(run("plugin add ").is_empty());
+    assert!(run("plugin list ").is_empty());
 }
 
 #[test]

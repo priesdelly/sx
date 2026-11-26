@@ -23,6 +23,7 @@ The remote bash then starts with your prompt and aliases.
 - [Snippet presets](#snippet-presets)
 - [Commands on the server](#commands-on-the-server)
 - [Environments](#environments)
+- [Plugins](#plugins)
 - [Terminal integration](#terminal-integration)
 - [Limitations](#limitations)
 - [Build](#build)
@@ -76,6 +77,7 @@ sx [ssh args] <host>                                                 # like ssh,
 sx <host> --options <name>                                           # use the options named <name>, saved for the host (Ctrl-O in the TUI)
 sx --dry-run [ssh args] <host>                                       # print the ssh command, do not run it
 sx init [--presets]                                                  # create the snippet presets and the default profile, --presets adds the missing presets (off) and updates the older ones
+sx plugin <list|add|enable|disable|remove|status> ...                # manage the plugins, see Plugins
 sx completions <bash|zsh|fish|powershell|nushell>                    # print a completion script
 sx completions --install [bash|zsh|fish|powershell|nushell] [--yes]  # set up shell completion (asks first)
 sx --version                                                         # print the sx version (ssh's -V shows the ssh one)
@@ -457,6 +459,30 @@ It guards against slips, and it does not stop a command on purpose:
 
 The guard needs bash 4.1 or newer on the server.
 It uses the bash `DEBUG` trap, so a `DEBUG` trap that the server's own rc sets stops working.
+
+## Plugins
+
+A plugin is a program that sx starts and talks to.
+It can be written in any language.
+The command can also run the program on another machine, for example `ssh box my-plugin`.
+`docs/plugins.md` is the guide for people who write a plugin.
+
+```sh
+sx plugin add <name> -- <command> [args]   # save a plugin, it is off
+sx plugin enable <name>                    # start it once, show what it can do, and turn it on if you agree
+sx plugin status [name]                    # start it and show what it offers
+sx plugin list                             # show the saved plugins and if they are on
+sx plugin disable <name>                   # turn it off and forget what you approved
+sx plugin remove <name>                    # delete it
+```
+
+A plugin is off until you turn it on.
+`enable` asks you first, and `--yes` skips the question.
+sx uses only what you approved.
+If a plugin offers more later, sx ignores it until you enable the plugin again.
+sx runs the command without a shell.
+The plugin gets a short environment, and the names in `pass_env` of its `[plugins.<name>]` table in `config.toml`.
+A plugin that fails never stops a connection.
 
 ## Terminal integration
 

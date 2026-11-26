@@ -135,6 +135,14 @@ pub fn candidates(words: &[String], hosts: &[String], cfg: &Config) -> Vec<Strin
     if before.first().is_some_and(|w| w == "init") {
         return if before.len() == 1 { starting_with(["--presets".to_string()], cur) } else { Vec::new() };
     }
+    if before.first().is_some_and(|w| w == "plugin") {
+        return match (before.len(), before.get(1).map(String::as_str)) {
+            (1, _) => starting_with(["list", "add", "remove", "enable", "disable", "status"].map(String::from), cur),
+            (2, Some("remove" | "enable" | "disable" | "status")) => starting_with(cfg.plugins.keys().cloned(), cur),
+            (3, Some("enable")) => starting_with(["--yes".to_string()], cur),
+            _ => Vec::new(),
+        };
+    }
     let prev = before.last().map(String::as_str);
     if prev == Some("--options") {
         // The names saved for the host typed so far, else every name there is.
@@ -158,6 +166,7 @@ pub fn candidates(words: &[String], hosts: &[String], cfg: &Config) -> Vec<Strin
     let mut all: Vec<String> = hosts.iter().cloned().chain(cfg.hosts.keys().cloned()).map(|h| format!("{user}{h}")).collect();
     if before.is_empty() {
         all.push("init".to_string());
+        all.push("plugin".to_string());
     }
     starting_with(all, cur)
 }

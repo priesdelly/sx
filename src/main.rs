@@ -38,6 +38,12 @@ Usage:
   sx init [--presets]                                         create the snippet presets and default profile,
                                                               --presets adds the presets that are missing, switched off, and updates the older ones
   sx --dry-run [ssh args] <host>                              print the ssh command instead of running it
+  sx plugin list                                              show the plugins and if they are on
+  sx plugin add <name> -- <command> [args]                    save a plugin, it is off until you enable it
+  sx plugin enable <name> [--yes]                             start it once, show what it can do, and turn it on if you agree
+  sx plugin disable <name>                                    turn it off and forget what you approved
+  sx plugin remove <name>                                     delete the saved plugin
+  sx plugin status [name]                                     start the plugin and show what it offers
   sx completions <bash|zsh|fish|powershell|nushell>           print the completion script
   sx completions --install [bash|zsh|fish|powershell|nushell] [--yes]
                                                               set the completion up for your shell (asks first)
@@ -63,6 +69,7 @@ fn main() -> ExitCode {
     match args.first().map(String::as_str) {
         None => return tui::run(),
         Some("init") => return init(&args[1..]),
+        Some("plugin") => return plugin::cmd::run(&args[1..]),
         Some("completions") => return completions::print(&args[1..]),
         Some("__complete") => return completions::run(&args[1..]),
         Some("--help") => {

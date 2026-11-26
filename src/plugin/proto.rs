@@ -20,6 +20,9 @@ pub const MAX_LINE: usize = 4 * 1024 * 1024;
 /// How much of what a plugin writes on stderr sx keeps for the status view.
 pub const MAX_STDERR: usize = 64 * 1024;
 
+/// The capabilities that this sx can use. A plugin may offer others, and sx ignores them.
+pub const KNOWN_CAPS: &[&str] = &["hosts"];
+
 /// The only transport that exists today.
 pub const TRANSPORT_STDIO: &str = "stdio";
 
