@@ -8,6 +8,7 @@
 #![allow(dead_code)]
 
 pub mod cmd;
+pub mod hosts;
 pub mod proto;
 pub mod spec;
 pub mod transport;
@@ -29,3 +30,5 @@ mod tests;
 mod trust_tests;
 #[cfg(test)]
 mod cmd_tests;
+#[cfg(test)]
+mod hosts_tests;

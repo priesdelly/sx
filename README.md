@@ -77,7 +77,7 @@ sx [ssh args] <host>                                                 # like ssh,
 sx <host> --options <name>                                           # use the options named <name>, saved for the host (Ctrl-O in the TUI)
 sx --dry-run [ssh args] <host>                                       # print the ssh command, do not run it
 sx init [--presets]                                                  # create the snippet presets and the default profile, --presets adds the missing presets (off) and updates the older ones
-sx plugin <list|add|enable|disable|remove|status> ...                # manage the plugins, see Plugins
+sx plugin <list|add|enable|disable|remove|status|refresh> ...         # manage the plugins, see Plugins
 sx completions <bash|zsh|fish|powershell|nushell>                    # print a completion script
 sx completions --install [bash|zsh|fish|powershell|nushell] [--yes]  # set up shell completion (asks first)
 sx --version                                                         # print the sx version (ssh's -V shows the ssh one)
@@ -122,7 +122,8 @@ invert_scroll = true
 ### Hosts page
 
 The Hosts page lists the servers you can connect to.
-It reads them from `~/.ssh/config` and `~/.ssh/known_hosts`, and the `source` column shows which one a host came from.
+It reads them from `~/.ssh/config` and `~/.ssh/known_hosts`, and from the plugins that are on.
+The `source` column shows which one a host came from, and for a plugin host it shows the name of the plugin.
 
 Type to filter the list, and press `Enter` to connect to the selected host.
 Type `user@web` to filter on `web` and connect as `user`.
@@ -471,6 +472,7 @@ The command can also run the program on another machine, for example `ssh box my
 sx plugin add <name> -- <command> [args]   # save a plugin, it is off
 sx plugin enable <name>                    # start it once, show what it can do, and turn it on if you agree
 sx plugin status [name]                    # start it and show what it offers
+sx plugin refresh [name]                   # ask the plugins that are on for their hosts now
 sx plugin list                             # show the saved plugins and if they are on
 sx plugin disable <name>                   # turn it off and forget what you approved
 sx plugin remove <name>                    # delete it
@@ -483,6 +485,24 @@ If a plugin offers more later, sx ignores it until you enable the plugin again.
 sx runs the command without a shell.
 The plugin gets a short environment, and the names in `pass_env` of its `[plugins.<name>]` table in `config.toml`.
 A plugin that fails never stops a connection.
+
+### Hosts from a plugin
+
+A plugin can give hosts.
+sx asks the plugins that are on when the TUI starts, and when you run `sx plugin refresh`.
+It saves the answer in the `plugins` folder of the config directory.
+The TUI shows the saved hosts at once and updates the list when the plugins answer.
+Shell completion and `sx <host>` use the saved hosts too.
+A plugin that fails keeps its last answer.
+
+A host from a plugin connects like any other host.
+sx gives ssh the host name, the user and the port that the plugin set.
+Your own ssh arguments come first, so they win.
+
+A host from `~/.ssh/config` wins over a plugin host with the same name.
+A plugin can change a host that exists, or hide it.
+sx leaves out a host with a name that ssh could read as an option, or with a host name, user or port that is not valid.
+sx takes at most 10,000 hosts from one plugin.
 
 ## Terminal integration
 

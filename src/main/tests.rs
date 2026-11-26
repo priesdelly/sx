@@ -231,3 +231,16 @@ fn a_session_is_injected_only_when_sx_adds_its_remote_command() {
     assert!(is_injected(&args(&["-o", "RemoteCommand=exec bash", "web1"])));
     assert!(!is_injected(&args(&["web1", "ls"])));
 }
+
+#[test]
+fn the_host_is_the_first_word_that_is_not_an_option_or_a_value() {
+    let at = |a: &[&str]| host_index(&a.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+    assert_eq!(at(&["web"]), Some(0));
+    assert_eq!(at(&["-p", "22", "web"]), Some(2));
+    assert_eq!(at(&["-p22", "web", "uptime"]), Some(1), "a remote command comes after the host");
+    assert_eq!(at(&["-vp", "22", "web"]), Some(2), "a value after a cluster of options");
+    assert_eq!(at(&["-v", "-l", "me", "web", "ls", "-l"]), Some(3));
+    assert_eq!(at(&["-o", "A=b", "--", "web"]), Some(3));
+    assert_eq!(at(&["-v"]), None);
+    assert_eq!(at(&[]), None);
+}

@@ -91,9 +91,13 @@ pub fn run(args: &[String]) -> ExitCode {
         words.remove(0);
         words.push(String::new());
     }
-    let hosts = config::home_dir().map(|h| ssh_config::load_hosts(&h)).unwrap_or_default();
+    let dir = config::config_dir();
+    let cfg = dir.as_deref().and_then(|d| Config::load(d).ok()).unwrap_or_default();
+    let hosts = match &dir {
+        Some(d) => crate::plugin::hosts::load_with_plugins(config::home_dir().as_deref(), &cfg, d),
+        None => config::home_dir().map(|h| ssh_config::load_hosts(&h)).unwrap_or_default(),
+    };
     let hosts: Vec<String> = hosts.into_iter().map(|h| h.alias).collect();
-    let cfg = config::config_dir().and_then(|d| Config::load(&d).ok()).unwrap_or_default();
     for c in candidates(&words, &hosts, &cfg) {
         println!("{c}");
     }
@@ -137,8 +141,8 @@ pub fn candidates(words: &[String], hosts: &[String], cfg: &Config) -> Vec<Strin
     }
     if before.first().is_some_and(|w| w == "plugin") {
         return match (before.len(), before.get(1).map(String::as_str)) {
-            (1, _) => starting_with(["list", "add", "remove", "enable", "disable", "status"].map(String::from), cur),
-            (2, Some("remove" | "enable" | "disable" | "status")) => starting_with(cfg.plugins.keys().cloned(), cur),
+            (1, _) => starting_with(["list", "add", "remove", "enable", "disable", "status", "refresh"].map(String::from), cur),
+            (2, Some("remove" | "enable" | "disable" | "status" | "refresh")) => starting_with(cfg.plugins.keys().cloned(), cur),
             (3, Some("enable")) => starting_with(["--yes".to_string()], cur),
             _ => Vec::new(),
         };

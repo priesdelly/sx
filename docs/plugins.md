@@ -13,6 +13,7 @@ It grows with each thing a plugin can do.
 - [Errors, limits and time](#errors-limits-and-time)
 - [Trust and approval](#trust-and-approval)
 - [The commands of the user](#the-commands-of-the-user)
+- [Providing hosts](#providing-hosts)
 
 ## How sx talks to a plugin
 
@@ -152,14 +153,50 @@ The user manages plugins with `sx plugin`:
 | `sx plugin add <name> -- <command> [args]` | Saves the plugin. It is off. |
 | `sx plugin enable <name> [--yes]` | Starts the plugin once and shows its name, its version and its capabilities. It turns the plugin on when the user agrees. |
 | `sx plugin status [name]` | Starts the plugin and shows what it offers and which capabilities are approved. It also shows the first lines of its stderr. |
+| `sx plugin refresh [name]` | Asks the plugins that are on for their hosts and saves the answers. |
 | `sx plugin list` | Shows the saved plugins and if they are on. |
 | `sx plugin disable <name>` | Turns the plugin off and forgets what the user approved. |
 | `sx plugin remove <name>` | Deletes the saved plugin. |
 
-`enable` and `status` run only the handshake today.
+`enable` and `status` run only the handshake.
 Use `status` while you write a plugin: it shows an error with the reason when the plugin fails,
 and it shows what the plugin wrote on stderr.
 
 On Windows, sx starts the program that the first word of `command` names.
 A program that is a script with no `.exe` name, such as a shim, must be started through its interpreter.
 Give the full path of the interpreter, and the script as an argument.
+
+## Providing hosts
+
+To give hosts, offer `hosts` in `caps` and answer the `hosts` request.
+The user must approve `hosts` when they enable the plugin.
+
+sx asks when the TUI starts and when the user runs `sx plugin refresh`.
+It saves the answer, and it uses the saved answer when the plugin fails or is slow.
+A host list that arrives on a refresh replaces the saved list.
+An answer with an error does not.
+
+How sx uses the items:
+
+- An item with a new `alias` is a new host. Its source is the name of the plugin.
+- An item with an `alias` that exists is ignored, so a host from `~/.ssh/config` wins.
+  Two plugins that give the same `alias`: the first plugin in `config.toml` wins.
+- An item with `patch` set changes the host that has this `alias`.
+  It changes only the fields that it has.
+  sx tells ssh about the change, so the connection uses it.
+  An item with `patch` for an `alias` that does not exist does nothing.
+- An item with `patch` and `hidden` set takes the host out of the list.
+
+sx connects to a new host as `ssh -o HostName=<hostname> -l <user> -p <port> <alias>`.
+It leaves out the options that the item does not set.
+The arguments that the user typed come first, so they win.
+
+sx leaves out an item when:
+
+- the `alias` is empty, is longer than 255 characters, starts with `-`, or has a character other than letters, digits and `. _ - @ : % +`,
+- the `hostname` or the `user` is not a safe word in the same way (a `hostname` may also have `[` and `]`),
+- the `port` is `0`.
+
+The answer can have at most 10,000 hosts.
+An answer with more is refused as a whole.
+`tags` and `meta` are saved, and sx does not show them yet.

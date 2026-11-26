@@ -65,7 +65,7 @@ fn mock_child() {
 }
 
 /// The transport for a plugin that behaves as `mode` says.
-fn mock(mode: &str) -> StdioTransport {
+pub(super) fn mock(mode: &str) -> StdioTransport {
     let exe = std::env::current_exe().unwrap().display().to_string();
     let argv = ["plugin::tests::mock_child", "--exact", "--nocapture", "-q"].map(String::from);
     let mut plugin = StdioTransport::new("mock", std::iter::once(exe).chain(argv).collect());

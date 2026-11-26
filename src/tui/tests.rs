@@ -11,6 +11,7 @@ fn host(alias: &str, hostname: &str) -> HostEntry {
         user: Some("me".into()),
         port: None,
         source: Source::Config,
+        plugin_args: Vec::new(),
     }
 }
 
@@ -23,6 +24,7 @@ fn app_with(hosts: Vec<HostEntry>) -> (tempfile::TempDir, App) {
     let (cfg, _) = config::ensure_initialized(tmp.path()).unwrap();
     let mut app = App::new(tmp.path().to_path_buf(), cfg, hosts);
     app.ssh_dir = None;
+    app.home = None;
     (tmp, app)
 }
 
@@ -2675,7 +2677,7 @@ fn the_footer_shows_tab_on_every_page_and_esc_goes_back_one_pane_in_profiles() {
 #[test]
 fn likely_jump_hosts_come_first_in_the_picker() {
     let (_t, mut a) = app();
-    let entry = |alias: &str| HostEntry { alias: alias.into(), hostname: None, user: None, port: None, source: a.hosts[0].source.clone() };
+    let entry = |alias: &str| HostEntry { alias: alias.into(), hostname: None, user: None, port: None, source: a.hosts[0].source.clone(), plugin_args: Vec::new() };
     a.hosts = vec![entry("db1"), entry("app"), entry("edge-bastion"), entry("hub"), entry("web")];
     // `hub` is not named like a jump host, but another host already goes through it.
     a.cfg.hosts.entry("web".into()).or_default().options.insert("via".into(), config::ConnOptions { jump: "me@hub:22".into(), ..Default::default() });
@@ -3135,4 +3137,57 @@ fn copying_a_nerd_font_theme_with_ctrl_e_says_so_in_its_front_matter() {
     app.set_prompt_index(app.theme_names().iter().position(|n| n == "fino").unwrap() + 1);
     ctrl(&mut app, 'e');
     assert!(!config::read_snippet(&app.dir, "fino.prompt").unwrap().starts_with("---"));
+}
+
+fn plugin_host(alias: &str) -> HostEntry {
+    HostEntry {
+        alias: alias.into(),
+        hostname: Some("10.0.0.9".into()),
+        user: Some("deploy".into()),
+        port: Some("2222".into()),
+        source: Source::Plugin("inv".into()),
+        plugin_args: ["-o", "HostName=10.0.0.9", "-l", "deploy", "-p", "2222"].map(String::from).to_vec(),
+    }
+}
+
+#[test]
+fn a_plugin_host_is_shown_with_the_plugin_as_its_source_and_connects_with_its_own_arguments() {
+    let (_t, mut app) = app_with(vec![host("alpha", "10.0.0.1"), plugin_host("web1")]);
+    let screen = render(&mut app);
+    assert!(screen.contains("web1") && screen.contains("inv"), "{screen}");
+    assert_eq!(app.connect_args(1, None), ["-o", "HostName=10.0.0.9", "-l", "deploy", "-p", "2222", "web1"]);
+    assert_eq!(app.connect_args(0, None), ["alpha"], "a host from ssh config is run as it is");
+}
+
+#[test]
+fn the_hosts_from_a_background_refresh_replace_the_list_and_keep_the_selection() {
+    let (_t, mut app) = app();
+    let home = tempfile::tempdir().unwrap();
+    std::fs::create_dir(home.path().join(".ssh")).unwrap();
+    std::fs::write(home.path().join(".ssh/config"), "Host alpha
+Host beta
+Host gamma
+").unwrap();
+    app.home = Some(home.path().to_path_buf());
+    key(&mut app, KeyCode::Down);
+    assert_eq!(app.hosts[app.selected_host().unwrap()].alias, "beta");
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.plugin_rx = Some(rx);
+    app.poll_plugins();
+    assert!(app.plugin_rx.is_some(), "nothing has come yet");
+    tx.send(vec![("inv".to_string(), Err("the plugin did not answer in time".to_string()))]).unwrap();
+    app.poll_plugins();
+    assert!(app.plugin_rx.is_none());
+    assert_eq!(app.hosts[app.selected_host().unwrap()].alias, "beta", "the selected host stays selected");
+    let (shown, is_error) = app.shown_status().cloned().unwrap();
+    assert!(is_error && shown.contains("plugin inv") && shown.contains("in time"), "{shown}");
+}
+
+#[test]
+fn set_hosts_keeps_the_hosts_that_were_used_before() {
+    let (_t, mut app) = app();
+    app.cfg.hosts.entry("old".to_string()).or_default();
+    app.set_hosts(vec![host("alpha", "10.0.0.1")]);
+    let aliases: Vec<&str> = app.hosts.iter().map(|h| h.alias.as_str()).collect();
+    assert_eq!(aliases, ["alpha", "old"]);
 }

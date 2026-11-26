@@ -42,8 +42,16 @@ pub fn run() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let hosts = config::home_dir().map(|h| ssh_config::load_hosts(&h)).unwrap_or_default();
-    let mut app = App::new(dir, cfg, hosts);
+    let hosts = crate::plugin::hosts::load_with_plugins(config::home_dir().as_deref(), &cfg, &dir);
+    let mut app = App::new(dir.clone(), cfg.clone(), hosts);
+    if cfg.plugins.values().any(|p| p.enabled) {
+        // The plugins answer when they can. The list from their last answer is already shown.
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(crate::plugin::hosts::refresh_all(&cfg, &dir));
+        });
+        app.plugin_rx = Some(rx);
+    }
 
     let mut term = match enter(app.mouse) {
         Ok(t) => t,
@@ -68,6 +76,7 @@ pub fn run() -> ExitCode {
 pub(super) fn event_loop(term: &mut DefaultTerminal, app: &mut App) -> io::Result<()> {
     let mut mouse_applied = app.mouse;
     while !app.quit {
+        app.poll_plugins();
         term.draw(|f| app.draw(f))?;
         if event::poll(Duration::from_millis(250))? {
             app.on_event(event::read()?);

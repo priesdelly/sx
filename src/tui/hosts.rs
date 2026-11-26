@@ -282,6 +282,7 @@ impl App {
         if let (Some(p), true) = (&h.port, h.source == Source::KnownHosts) {
             args.extend(["-p".to_string(), p.clone()]);
         }
+        args.extend(h.plugin_args.iter().cloned());
         args.push(h.alias.clone());
         args
     }

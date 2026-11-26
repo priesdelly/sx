@@ -7,14 +7,17 @@ use std::path::{Path, PathBuf};
 pub enum Source {
     Config,
     KnownHosts,
+    /// A plugin gave the host. The name is the name of the plugin.
+    Plugin(String),
 }
 
 impl Source {
     /// Name shown in the host list.
-    pub fn label(&self) -> &'static str {
+    pub fn label(&self) -> &str {
         match self {
             Source::Config => "config",
             Source::KnownHosts => "known_hosts",
+            Source::Plugin(name) => name,
         }
     }
 }
@@ -26,11 +29,14 @@ pub struct HostEntry {
     pub user: Option<String>,
     pub port: Option<String>,
     pub source: Source,
+    /// ssh arguments that a plugin sets for the host. ssh does not know the alias of a plugin host,
+    /// so these name the real one. They are empty for a host from `~/.ssh/config`.
+    pub plugin_args: Vec<String>,
 }
 
 impl HostEntry {
     fn new(alias: &str, source: Source) -> Self {
-        HostEntry { alias: alias.to_string(), hostname: None, user: None, port: None, source }
+        HostEntry { alias: alias.to_string(), hostname: None, user: None, port: None, source, plugin_args: Vec::new() }
     }
 
     /// `user@hostname:port`, only the parts that are known.

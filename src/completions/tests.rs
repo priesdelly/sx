@@ -45,7 +45,7 @@ fn plugin_completes_its_subcommands_and_the_saved_names() {
         }
         candidates(&words, &hosts(), &c)
     };
-    assert_eq!(run("plugin "), ["add", "disable", "enable", "list", "remove", "status"]);
+    assert_eq!(run("plugin "), ["add", "disable", "enable", "list", "refresh", "remove", "status"]);
     assert_eq!(run("plugin st"), ["status"]);
     assert_eq!(run("plugin enable "), ["inventory", "tools"]);
     assert_eq!(run("plugin remove i"), ["inventory"]);

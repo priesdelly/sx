@@ -44,6 +44,7 @@ Usage:
   sx plugin disable <name>                                    turn it off and forget what you approved
   sx plugin remove <name>                                     delete the saved plugin
   sx plugin status [name]                                     start the plugin and show what it offers
+  sx plugin refresh [name]                                    ask the plugins that are on for their hosts now
   sx completions <bash|zsh|fish|powershell|nushell>           print the completion script
   sx completions --install [bash|zsh|fish|powershell|nushell] [--yes]
                                                               set the completion up for your shell (asks first)
@@ -103,6 +104,7 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     }
+    args = with_plugin_args(args);
     let ssh_args = prepare_args(args);
     if dry_run {
         println!("ssh {}", ssh_args.iter().map(|a| format!("{a:?}")).collect::<Vec<_>>().join(" "));
@@ -195,6 +197,48 @@ fn pick_options(cfg: &config::Config, host: &str, name: Option<&str>) -> Result<
             }
         },
     }
+}
+
+/// For a host that a plugin gave: the ssh arguments that name the real host, since ssh does not know
+/// the alias. They go after what the user typed, so the user's own options win.
+fn with_plugin_args(mut args: Vec<String>) -> Vec<String> {
+    let Some(at) = host_index(&args) else { return args };
+    let Some(dir) = config::config_dir() else { return args };
+    let Ok(cfg) = config::Config::load(&dir) else { return args };
+    if !cfg.plugins.values().any(|p| p.enabled) {
+        return args;
+    }
+    let host = args[at].as_str();
+    let alias = host.rsplit_once('@').map_or(host, |(_, h)| h);
+    let list = plugin::hosts::load_with_plugins(config::home_dir().as_deref(), &cfg, &dir);
+    if let Some(h) = list.into_iter().find(|h| h.alias == alias) {
+        args.splice(at..at, h.plugin_args);
+    }
+    args
+}
+
+/// Where the host is in an ssh argument list: the first word that is not an option or its value, or
+/// the word after `--`. A remote command after the host does not matter here.
+fn host_index(args: &[String]) -> Option<usize> {
+    let mut i = 0;
+    while i < args.len() {
+        if args[i] == "--" {
+            return (i + 1 < args.len()).then_some(i + 1);
+        }
+        match args[i].strip_prefix('-').filter(|c| !c.is_empty()) {
+            Some(cluster) => {
+                let chars: Vec<char> = cluster.chars().collect();
+                if let Some(j) = chars.iter().position(|&c| OPTS_WITH_VALUE.contains(c))
+                    && j + 1 >= chars.len()
+                {
+                    i += 1; // the value is the next word
+                }
+            }
+            None => return Some(i),
+        }
+        i += 1;
+    }
+    None
 }
 
 /// Adds the options after the arguments the user typed, so ssh, which keeps the first value of an

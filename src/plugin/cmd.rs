@@ -10,13 +10,14 @@ use std::process::ExitCode;
 use crate::config::{self, Config};
 use crate::log;
 
+use super::hosts;
 use super::proto::KNOWN_CAPS;
 use super::spec::{PluginSpec, check_command, check_name};
 use super::transport::Transport;
 use super::trust::{self, Approval};
 use super::transport_for;
 
-pub const USAGE: &str = "usage: sx plugin list | add <name> -- <command> [args] | remove <name> | enable <name> [--yes] | disable <name> | status [name]";
+pub const USAGE: &str = "usage: sx plugin list | add <name> -- <command> [args] | remove <name> | enable <name> [--yes] | disable <name> | status [name] | refresh [name]";
 
 /// The hash of what the plugins of this sx version send to a server. No capability sends content
 /// yet, so it is the hash of nothing.
@@ -193,13 +194,43 @@ pub fn run(args: &[String]) -> ExitCode {
         },
         ["add", ..] => fail("usage: sx plugin add <name> -- <command> [args]"),
         ["remove", name] => match remove(&mut cfg, name) {
-            Ok(()) => save(&cfg),
+            Ok(()) => {
+                hosts::forget(&dir, name);
+                save(&cfg)
+            }
             Err(e) => fail(e),
         },
         ["disable", name] => match disable(&mut cfg, name) {
-            Ok(()) => save(&cfg),
+            Ok(()) => {
+                hosts::forget(&dir, name);
+                save(&cfg)
+            }
             Err(e) => fail(e),
         },
+        ["refresh"] | ["refresh", _] => {
+            let names: Vec<String> = match rest.as_slice() {
+                [_, name] => vec![name.to_string()],
+                _ => cfg.plugins.iter().filter(|(_, s)| s.enabled).map(|(n, _)| n.clone()).collect(),
+            };
+            if names.is_empty() {
+                println!("no plugin is on");
+            }
+            let mut bad = false;
+            for name in names {
+                let Some(spec) = cfg.plugins.get(&name) else { return fail(format!("no plugin named {name}")) };
+                let mut transport = transport_for(&name, spec, &dir);
+                match hosts::refresh(&dir, &name, spec, &mut transport) {
+                    Ok(got) if got.dropped == 0 => println!("{name}: {} hosts", got.hosts.len()),
+                    Ok(got) => println!("{name}: {} hosts, {} left out because they are not valid", got.hosts.len(), got.dropped),
+                    Err(e) => {
+                        bad = true;
+                        log::error(with_stderr(vec![format!("{name}: {e}")], &transport.stderr).join("
+"));
+                    }
+                }
+            }
+            if bad { ExitCode::FAILURE } else { ExitCode::SUCCESS }
+        }
         ["enable", name, flags @ ..] if flags.iter().all(|f| *f == "--yes") => {
             let Some(spec) = cfg.plugins.get(*name) else { return fail(format!("no plugin named {name}")) };
             let mut transport = transport_for(name, spec, &dir);

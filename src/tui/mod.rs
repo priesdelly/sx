@@ -26,7 +26,7 @@ use crate::log;
 use crate::SshOutcome;
 use crate::payload;
 use crate::prompt;
-use crate::ssh_config::{self, HostEntry, Source};
+use crate::ssh_config::{HostEntry, Source};
 
 const TAB_TITLES: [&str; 4] = ["Hosts", "Snippets", "Profiles", "Envs"];
 const DOUBLE_CLICK: Duration = Duration::from_millis(400);
@@ -268,6 +268,10 @@ pub struct App {
     text_drag: Option<TextDrag>,
     /// Where the private keys offered for the identity file are looked up (`~/.ssh`).
     ssh_dir: Option<PathBuf>,
+    /// The home directory, where `.ssh` is read again when the plugins have answered.
+    home: Option<PathBuf>,
+    /// Where the answer of the plugins that refresh in the background arrives.
+    plugin_rx: Option<std::sync::mpsc::Receiver<crate::plugin::hosts::Refreshed>>,
 }
 
 fn inside(r: Rect, x: u16, y: u16) -> bool {
@@ -326,23 +330,55 @@ impl App {
             popup_drag: None,
             text_drag: None,
             ssh_dir: config::home_dir().map(|h| h.join(".ssh")),
+            home: config::home_dir(),
+            plugin_rx: None,
         };
-        // Hosts used before but missing from ssh config/known_hosts still show up.
-        let known: Vec<String> = app.hosts.iter().map(|h| h.alias.clone()).collect();
-        for name in app.cfg.hosts.keys().filter(|k| !known.contains(k)).cloned().collect::<Vec<_>>() {
-            app.hosts.push(HostEntry {
-                alias: name,
-                hostname: None,
-                user: None,
-                port: None,
-                source: Source::KnownHosts,
-            });
-        }
+        app.add_used_hosts();
         app.load_editor();
         app.load_env_buf();
         app
     }
 
+
+    /// Hosts used before but missing from ssh config/known_hosts still show up.
+    fn add_used_hosts(&mut self) {
+        let known: Vec<String> = self.hosts.iter().map(|h| h.alias.clone()).collect();
+        for name in self.cfg.hosts.keys().filter(|k| !known.contains(k)).cloned().collect::<Vec<_>>() {
+            self.hosts.push(HostEntry {
+                alias: name,
+                hostname: None,
+                user: None,
+                port: None,
+                source: Source::KnownHosts,
+                plugin_args: Vec::new(),
+            });
+        }
+    }
+
+    /// Replaces the host list, and keeps the selected host selected when it is still there.
+    fn set_hosts(&mut self, hosts: Vec<HostEntry>) {
+        let selected = self.selected_host().map(|i| self.hosts[i].alias.clone());
+        self.hosts = hosts;
+        self.add_used_hosts();
+        let at = selected.and_then(|a| self.visible().iter().position(|&i| self.hosts[i].alias == a));
+        self.host_state.select(Some(at.unwrap_or(0)));
+    }
+
+    /// Takes what the plugins gave in the background, when it has come.
+    pub(super) fn poll_plugins(&mut self) {
+        let Some(rx) = &self.plugin_rx else { return };
+        let Ok(results) = rx.try_recv() else { return };
+        self.plugin_rx = None;
+        let problems: Vec<String> = results.iter().filter_map(|(n, r)| r.as_ref().err().map(|e| format!("plugin {n}: {e}"))).collect();
+        let dropped: usize = results.iter().filter_map(|(_, r)| r.as_ref().ok()).map(|f| f.dropped).sum();
+        let hosts = crate::plugin::hosts::load_with_plugins(self.home.as_deref(), &self.cfg, &self.dir);
+        self.set_hosts(hosts);
+        if let Some(first) = problems.first() {
+            self.fail(first.clone());
+        } else if dropped > 0 {
+            self.fail(format!("a plugin gave {dropped} hosts that sx cannot use"));
+        }
+    }
 
     fn say(&mut self, msg: impl Into<String>) {
         self.status = Some((msg.into(), false));
