@@ -8,7 +8,13 @@
 #![allow(dead_code)]
 
 pub mod proto;
+pub mod spec;
 pub mod transport;
+pub mod trust;
+
+pub use spec::PluginSpec;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod trust_tests;

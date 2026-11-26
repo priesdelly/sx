@@ -14,6 +14,7 @@ use std::{env, fs, io};
 
 use serde::{Deserialize, Serialize};
 
+use crate::plugin::PluginSpec;
 use crate::prompt;
 
 mod envs;
@@ -252,6 +253,9 @@ pub struct Config {
     pub envs: BTreeMap<String, Env>,
     #[serde(default)]
     pub hosts: BTreeMap<String, HostPrefs>,
+    /// Programs that give sx hosts, snippets and more, see `docs/plugins.md`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub plugins: BTreeMap<String, PluginSpec>,
 }
 
 fn default_profile_name() -> String {
@@ -268,6 +272,7 @@ impl Default for Config {
             profiles: BTreeMap::new(),
             envs: BTreeMap::new(),
             hosts: BTreeMap::new(),
+            plugins: BTreeMap::new(),
         }
     }
 }

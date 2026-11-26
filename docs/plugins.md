@@ -11,6 +11,7 @@ It grows with each thing a plugin can do.
 - [The handshake](#the-handshake)
 - [Messages](#messages)
 - [Errors, limits and time](#errors-limits-and-time)
+- [Trust and approval](#trust-and-approval)
 
 ## How sx talks to a plugin
 
@@ -115,3 +116,28 @@ sx stops the run and ends the plugin when:
 - the plugin ends or closes stdout before it answers.
 
 When a run fails, sx tells the user and goes on. A broken plugin never stops sx from connecting.
+
+## Trust and approval
+
+A plugin is off until the user turns it on.
+The user saves it in `config.toml` as a `[plugins.<name>]` table:
+
+| Key | Meaning |
+|---|---|
+| `command` | The program and its arguments, as a list. |
+| `enabled` | The plugin is used only when this is `true`. |
+| `caps` | The capabilities that the user approved. |
+| `approved_hash` | The hash of the content that the user approved. |
+| `timeout_ms` | The time for one request. The default is 5000, the least is 100 and the most is 120000. |
+| `pass_env` | Names of extra environment variables that the plugin may see. |
+
+A plugin name has 1 to 32 characters: `a-z`, `0-9`, `-` and `_`. It does not start with `-` or `_`.
+
+sx uses only the capabilities that the plugin offers in `hello` and the user approved.
+If a plugin offers a new capability later, sx ignores it until the user approves it.
+
+The content that goes to a server (snippets, profile and env data) has a hash.
+sx computes it from the content. It never takes a hash from a plugin.
+When the content changes, the hash differs from `approved_hash`.
+The plugin then needs a new approval, and the old content stays in use until then.
+A change to hosts or to their `tags` and `meta` does not need a new approval.
