@@ -14,6 +14,7 @@ It grows with each thing a plugin can do.
 - [Trust and approval](#trust-and-approval)
 - [The commands of the user](#the-commands-of-the-user)
 - [Providing hosts](#providing-hosts)
+- [Providing snippets](#providing-snippets)
 
 ## How sx talks to a plugin
 
@@ -104,6 +105,28 @@ Only `alias` is required. The fields of a host are:
 The answer can have `"stop":true` next to `hosts`.
 sx then uses the list as the final one and does not ask the plugins after this one.
 
+### snippets
+
+sx asks for the snippets:
+
+```json
+{"v":1,"id":2,"type":"snippets"}
+```
+
+The plugin answers with all of them:
+
+```json
+{"v":1,"id":2,"type":"snippets","snippets":[
+  {"name":"deploy-aliases","content":"alias deploy='make deploy'\n"},
+  {"name":"theme.vim","content":"set number\n"}
+]}
+```
+
+| Field | Meaning |
+|---|---|
+| `name` | Letters, digits, `-`, `_` and `.`, and it does not start with `.`. The ending says the kind, as for a snippet of the user: `.vim`, `.tmux`, `.inputrc` and `.prompt`. Any other name is shell. |
+| `content` | The text. It can start with front matter, as a snippet of the user can. |
+
 ## Errors, limits and time
 
 A plugin can answer any request with an error.
@@ -142,8 +165,9 @@ A plugin name has 1 to 32 characters: `a-z`, `0-9`, `-` and `_`. It does not sta
 sx uses only the capabilities that the plugin offers in `hello` and the user approved.
 If a plugin offers a new capability later, sx ignores it until the user approves it.
 
-The content that goes to a server (snippets, profile and env data) has a hash.
-sx computes it from the content. It never takes a hash from a plugin.
+The content that goes to a server has a hash.
+Today that content is the snippets.
+sx computes the hash from the names and the text. It never takes a hash from a plugin.
 When the content changes, the hash differs from `approved_hash`.
 The plugin then needs a new approval, and the old content stays in use until then.
 A change to hosts or to their `tags` and `meta` does not need a new approval.
@@ -155,15 +179,15 @@ The user manages plugins with `sx plugin`:
 | Command | What it does |
 |---|---|
 | `sx plugin add <name> -- <command> [args]` | Saves the plugin. It is off. |
-| `sx plugin enable <name> [--yes]` | Starts the plugin once and shows its name, its version and its capabilities. It turns the plugin on when the user agrees. |
-| `sx plugin status [name]` | Starts the plugin and shows what it offers and which capabilities are approved. It also shows the first lines of its stderr. |
-| `sx plugin refresh` | Runs the chain of the plugins and saves what they changed. |
+| `sx plugin enable <name> [--yes]` | Starts the plugin and shows its name, its version, its capabilities and its snippets. It turns the plugin on when the user agrees. Run it again to approve snippets that changed. |
+| `sx plugin status [name]` | Starts the plugin and shows what it offers and which capabilities are approved. It shows the number and the size of the snippets, and if they are the approved ones. It also shows the first lines of its stderr. |
+| `sx plugin refresh` | Runs the chain of the plugins and saves what they changed. It also asks the plugins for their snippets and says if the text is not the approved text. |
 | `sx plugin move <name> <first, last, up or down>` | Changes the place of the plugin in the chain. |
-| `sx plugin list` | Shows the saved plugins and if they are on. |
+| `sx plugin list` | Shows the saved plugins and if they are on, or if their snippets changed at the last refresh. |
 | `sx plugin disable <name>` | Turns the plugin off and forgets what the user approved. |
 | `sx plugin remove <name>` | Deletes the saved plugin. |
 
-`enable` and `status` run only the handshake.
+`enable` and `status` ask for the snippets when the plugin offers them.
 Use `status` while you write a plugin: it shows an error with the reason when the plugin fails,
 and it shows what the plugin wrote on stderr.
 
@@ -226,3 +250,32 @@ sx saves what the plugins changed in `plugins/hosts.json` in its config director
 It saves the hosts that were added, the fields that were changed, and the aliases that were removed.
 It does not save the whole list.
 When the user edits `~/.ssh/config`, the new hosts are there at once, and the plugins change them at the next refresh.
+
+## Providing snippets
+
+To give snippets, offer `snippets` in `caps` and answer the `snippets` request.
+The user must approve `snippets` when they enable the plugin.
+sx shows the user each snippet with its size, and the hash of all the text.
+
+The snippets are read-only for the user.
+sx names them `<plugin>/<name>`, so a name never clashes with a file of the user.
+They show on the Snippets page and on the Profiles page, and the user adds them to a profile or a host.
+sx sends only the snippets that a profile or a host lists.
+To change a snippet, the user copies it. The copy is a snippet of the user, and sx does not change it again.
+
+sx keeps the approved snippets in `plugins/snippets.json` in its config directory.
+It does not ask the plugin when it connects, and it does not write to `snippets/`.
+The plugin is asked at `sx plugin enable` and at `sx plugin refresh`.
+If it then gives other text, sx keeps the approved text and marks the plugin as changed.
+The user reads the new text and approves it with `sx plugin enable`.
+A plugin that fails at a refresh does not change anything.
+
+The limits are:
+
+- 500 snippets,
+- 8 KiB of text for all the snippets of one plugin, because the text goes to the server in the start-up payload,
+- a name that has the characters above, and appears once.
+
+sx refuses the whole answer when one limit is broken.
+When the user disables or removes the plugin, sx forgets the snippets.
+A profile that lists a snippet that is gone sends nothing for it.

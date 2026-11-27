@@ -1,0 +1,172 @@
+use super::cmd::{approve, review, show, status};
+use super::proto::SnippetItem;
+use super::snippets::{CAP, Entry, MAX_BYTES, fetch, forget, hash, load, names, read, refresh_with, size, store};
+use super::spec::PluginSpec;
+use super::tests::mock;
+use crate::config::{self, Config};
+
+fn item(name: &str, content: &str) -> SnippetItem {
+    SnippetItem { name: name.into(), content: content.into() }
+}
+
+fn spec() -> PluginSpec {
+    PluginSpec { command: vec!["x".into()], enabled: true, caps: vec![CAP.into()], ..PluginSpec::default() }
+}
+
+/// A config with the plugin `inv`, approved with what the mock plugin gives in `mode`.
+fn approved(dir: &std::path::Path, mode: &str) -> Config {
+    let mut cfg = Config::default();
+    cfg.plugins.insert("inv".into(), PluginSpec { command: vec!["x".into()], ..PluginSpec::default() });
+    let r = review(&cfg, "inv", &mut mock(mode)).unwrap();
+    approve(&mut cfg, &r).unwrap();
+    store(dir, "inv", r.snippets).unwrap();
+    cfg
+}
+
+#[test]
+fn a_plugin_gives_its_snippets() {
+    let got = fetch(&spec(), &mut mock("ok")).unwrap();
+    assert_eq!(got.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["aliases", "basics.vim"]);
+    assert_eq!(size(&got), "alias ll='ls -l'\n".len() + "set number\n".len());
+}
+
+#[test]
+fn a_name_that_is_not_valid_a_repeat_and_too_much_text_are_refused() {
+    assert!(fetch(&spec(), &mut mock("bad_name")).unwrap_err().contains("../x"));
+    assert!(fetch(&spec(), &mut mock("twice")).unwrap_err().contains("twice"));
+    let big = fetch(&spec(), &mut mock("big")).unwrap_err();
+    assert!(big.contains(&MAX_BYTES.to_string()), "{big}");
+    assert!(fetch(&spec(), &mut mock("snippets_error")).unwrap_err().contains("no snippets"));
+}
+
+#[test]
+fn the_hash_follows_the_text_and_not_the_order() {
+    let (a, b) = (item("a", "1"), item("b", "2"));
+    assert_eq!(hash(&[a.clone(), b.clone()]), hash(&[b.clone(), a.clone()]));
+    assert_ne!(hash(&[a.clone(), b.clone()]), hash(&[a.clone(), item("b", "3")]));
+    assert_ne!(hash(std::slice::from_ref(&a)), hash(&[item("a1", "")]), "a text moved to the name gives another hash");
+    assert_eq!(hash(&[]), super::trust::content_hash(&[]));
+}
+
+#[test]
+fn the_approved_text_is_kept_and_read_by_its_plugin_name() {
+    let tmp = tempfile::tempdir().unwrap();
+    assert!(names(tmp.path()).is_empty());
+    store(tmp.path(), "inv", vec![item("aliases", "alias a=b\n"), item("x.vim", "set nu\n")]).unwrap();
+    store(tmp.path(), "other", vec![item("aliases", "alias c=d\n")]).unwrap();
+    assert_eq!(names(tmp.path()), ["inv/aliases", "inv/x.vim", "other/aliases"]);
+    assert_eq!(read(tmp.path(), "inv/aliases").as_deref(), Some("alias a=b\n"));
+    assert_eq!(read(tmp.path(), "other/aliases").as_deref(), Some("alias c=d\n"));
+    assert!(read(tmp.path(), "inv/none").is_none() && read(tmp.path(), "aliases").is_none());
+    store(tmp.path(), "inv", vec![]).unwrap();
+    assert_eq!(names(tmp.path()), ["other/aliases"], "no snippets removes the entry");
+    forget(tmp.path(), "other");
+    assert!(names(tmp.path()).is_empty());
+}
+
+#[test]
+fn a_damaged_file_and_a_name_that_is_not_valid_give_nothing() {
+    let tmp = tempfile::tempdir().unwrap();
+    store(tmp.path(), "inv", vec![item("ok", "x")]).unwrap();
+    std::fs::write(tmp.path().join("plugins/snippets.json"), "{ not json").unwrap();
+    assert!(load(tmp.path()).is_empty());
+    let text = r#"{"inv":{"items":[{"name":"a\nb","content":"x"},{"name":"fine","content":"y"}]},"Bad Plugin":{"items":[{"name":"z","content":""}]}}"#;
+    std::fs::write(tmp.path().join("plugins/snippets.json"), text).unwrap();
+    assert_eq!(names(tmp.path()), ["inv/fine"]);
+}
+
+#[test]
+fn a_refresh_that_gives_the_approved_text_changes_nothing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let cfg = approved(tmp.path(), "ok");
+    let out = refresh_with(&cfg, tmp.path(), &mut |_, _| Box::new(mock("ok")));
+    let found = out[0].1.as_ref().unwrap();
+    assert_eq!((found.count, found.changed), (2, false));
+    assert_eq!(load(tmp.path())["inv"], Entry { items: fetch(&spec(), &mut mock("ok")).unwrap(), changed: false });
+}
+
+#[test]
+fn a_refresh_that_gives_other_text_keeps_the_approved_text_and_marks_the_plugin() {
+    let tmp = tempfile::tempdir().unwrap();
+    let cfg = approved(tmp.path(), "ok");
+    let out = refresh_with(&cfg, tmp.path(), &mut |_, _| Box::new(mock("changed")));
+    assert!(out[0].1.as_ref().unwrap().changed);
+    assert_eq!(read(tmp.path(), "inv/aliases").as_deref(), Some("alias ll='ls -l'\n"), "the old text stays in use");
+    assert!(load(tmp.path())["inv"].changed);
+    // The old text comes back, and the mark goes.
+    refresh_with(&cfg, tmp.path(), &mut |_, _| Box::new(mock("ok")));
+    assert!(!load(tmp.path())["inv"].changed);
+}
+
+#[test]
+fn a_refresh_reports_a_plugin_that_fails_and_drops_a_plugin_that_is_off() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut cfg = approved(tmp.path(), "ok");
+    let out = refresh_with(&cfg, tmp.path(), &mut |_, _| Box::new(mock("crash")));
+    assert!(out[0].1.is_err());
+    assert_eq!(names(tmp.path()).len(), 2, "the approved text stays when the plugin is down");
+    cfg.plugins.get_mut("inv").unwrap().enabled = false;
+    assert!(refresh_with(&cfg, tmp.path(), &mut |_, _| Box::new(mock("ok"))).is_empty());
+    assert!(names(tmp.path()).is_empty());
+}
+
+#[test]
+fn the_review_lists_the_snippets_and_approving_stores_their_hash() {
+    let mut cfg = Config::default();
+    cfg.plugins.insert("inv".into(), PluginSpec { command: vec!["x".into()], ..PluginSpec::default() });
+    let r = review(&cfg, "inv", &mut mock("ok")).unwrap();
+    let text = show(&r);
+    assert!(text.contains("inv/aliases") && text.contains("inv/basics.vim") && text.contains("read-only"), "{text}");
+    approve(&mut cfg, &r).unwrap();
+    assert_eq!(cfg.plugins["inv"].approved_hash, hash(&r.snippets));
+    assert_eq!(cfg.plugins["inv"].caps, ["hosts", "snippets"]);
+}
+
+#[test]
+fn the_status_says_when_the_snippets_are_not_the_approved_ones() {
+    let tmp = tempfile::tempdir().unwrap();
+    let cfg = approved(tmp.path(), "ok");
+    let same = status(&cfg, "inv", &mut mock("ok")).unwrap().join("\n");
+    assert!(same.contains("inv: on") && !same.contains("changed") && same.contains("snippets: 2"), "{same}");
+    let other = status(&cfg, "inv", &mut mock("changed")).unwrap().join("\n");
+    assert!(other.contains("the snippets changed"), "{other}");
+    let bad = status(&cfg, "inv", &mut mock("big")).unwrap().join("\n");
+    assert!(bad.contains("fails: snippets"), "{bad}");
+}
+
+#[test]
+fn a_plugin_snippet_is_listed_read_and_sent_but_not_written_or_deleted() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut cfg, _) = config::ensure_initialized(tmp.path()).unwrap();
+    store(tmp.path(), "inv", vec![item("deploy", "echo from-the-plugin\n"), item("theme.vim", "set nu\n")]).unwrap();
+    let all = config::list_snippets(tmp.path());
+    assert!(all.contains(&"inv/deploy".to_string()) && all.contains(&"inv/theme.vim".to_string()), "{all:?}");
+    assert_eq!(config::snippet_plugin("inv/deploy"), Some("inv"));
+    assert_eq!(config::snippet_plugin("20-aliases"), None);
+    assert_eq!(config::read_snippet(tmp.path(), "inv/deploy").unwrap(), "echo from-the-plugin\n");
+    assert!(config::read_snippet(tmp.path(), "inv/none").is_err());
+    assert!(config::write_snippet(tmp.path(), "inv/deploy", "x").is_err());
+    assert!(config::delete_snippet(tmp.path(), "inv/deploy").is_err());
+    assert_eq!(config::read_snippet(tmp.path(), "inv/deploy").unwrap(), "echo from-the-plugin\n", "it is still there");
+
+    let before = config::build_rc(tmp.path(), &cfg, "default");
+    assert!(!before.contains("from-the-plugin"), "a snippet that no profile has is not sent");
+    cfg.profiles.get_mut("default").unwrap().snippets.push("inv/deploy".into());
+    cfg.profiles.get_mut("default").unwrap().snippets.push("inv/theme.vim".into());
+    let rc = config::build_rc(tmp.path(), &cfg, "default");
+    assert!(rc.contains("# --- inv/deploy ---\necho from-the-plugin\n"), "{rc}");
+    assert!(rc.contains("set nu"), "a vim snippet of a plugin goes into the vim config");
+    forget(tmp.path(), "inv");
+    assert!(!config::build_rc(tmp.path(), &cfg, "default").contains("from-the-plugin"), "a removed plugin sends nothing");
+}
+
+#[test]
+fn a_user_can_copy_a_plugin_snippet_to_a_name_of_their_own() {
+    let tmp = tempfile::tempdir().unwrap();
+    store(tmp.path(), "inv", vec![item("deploy", "echo hi\n")]).unwrap();
+    let text = config::read_snippet(tmp.path(), "inv/deploy").unwrap();
+    config::write_snippet(tmp.path(), "deploy-copy", &text).unwrap();
+    assert_eq!(config::read_snippet(tmp.path(), "deploy-copy").unwrap(), "echo hi\n");
+    config::delete_snippet(tmp.path(), "deploy-copy").unwrap();
+    assert!(config::list_snippets(tmp.path()).contains(&"inv/deploy".to_string()));
+}

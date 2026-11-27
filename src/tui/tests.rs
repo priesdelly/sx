@@ -3192,3 +3192,43 @@ fn set_hosts_keeps_the_hosts_that_were_used_before() {
     let aliases: Vec<&str> = app.hosts.iter().map(|h| h.alias.as_str()).collect();
     assert_eq!(aliases, ["alpha", "old"]);
 }
+
+fn with_plugin_snippet() -> (tempfile::TempDir, App) {
+    let (t, mut app) = app();
+    let item = crate::plugin::proto::SnippetItem { name: "deploy".into(), content: "echo from-the-plugin\n".into() };
+    crate::plugin::snippets::store(&app.dir, "inv", vec![item]).unwrap();
+    app.reload_snippets(Some("inv/deploy"));
+    app.switch_tab(Tab::Snippets);
+    (t, app)
+}
+
+#[test]
+fn a_plugin_snippet_is_shown_read_only_and_cannot_be_edited_or_deleted() {
+    let (_t, mut app) = with_plugin_snippet();
+    assert_eq!(app.editor_name.as_deref(), Some("inv/deploy"));
+    let screen = render(&mut app);
+    assert!(screen.contains("inv/deploy (read-only, from a plugin)") && screen.contains("echo from-the-plugin"), "{screen}");
+    key(&mut app, KeyCode::Enter);
+    assert!(!app.editor_focus, "Enter does not open it for editing");
+    assert!(app.shown_status().is_some_and(|(m, bad)| *bad && m.contains("read-only") && m.contains("inv")));
+    let ed = app.hits.editor;
+    click(&mut app, ed.x + 1, ed.y);
+    assert!(!app.editor_focus, "a click in the text does not either");
+    ctrl(&mut app, 'd');
+    assert!(matches!(app.mode, Mode::Normal), "no question to delete it");
+    assert!(app.shown_status().is_some_and(|(m, _)| m.contains("plugin")));
+    assert!(config::list_snippets(&app.dir).contains(&"inv/deploy".to_string()));
+}
+
+#[test]
+fn a_plugin_snippet_is_copied_to_a_name_of_the_user() {
+    let (_t, mut app) = with_plugin_snippet();
+    ctrl(&mut app, 'y');
+    assert!(matches!(&app.mode, Mode::Input(InputKind::DuplicateSnippet(f), b) if f == "inv/deploy" && b == "deploy-copy"));
+    key(&mut app, KeyCode::Enter);
+    assert_eq!(app.editor_name.as_deref(), Some("deploy-copy"));
+    assert_eq!(config::read_snippet(&app.dir, "deploy-copy").unwrap(), "echo from-the-plugin\n");
+    key(&mut app, KeyCode::Enter);
+    assert!(app.editor_focus, "the copy can be edited");
+    assert!(config::list_snippets(&app.dir).contains(&"inv/deploy".to_string()), "the original stays");
+}

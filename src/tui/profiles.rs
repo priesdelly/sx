@@ -94,15 +94,18 @@ impl App {
 
     /// Opens the selected prompt theme for editing in the Snippets tab. A built-in theme is first
     /// copied to `<name>.prompt` (or `my-prompt.prompt` for "server's own"), and the profile then
-    /// uses the copy.
+    /// uses the copy. A prompt from a plugin is read-only, so it is copied the same way.
     pub(super) fn edit_prompt(&mut self) {
         let Some(profile) = self.selected_profile() else { return };
         let names = self.theme_names();
         let current = self.prompt_cursor_row().checked_sub(1).and_then(|i| names.get(i).cloned());
         let target = match current {
-            Some(n) if config::is_prompt_snippet(&n) => n,
+            Some(n) if config::is_prompt_snippet(&n) && config::snippet_plugin(&n).is_none() => n,
             other => {
-                let base = other.clone().unwrap_or_else(|| "my-prompt".to_string());
+                let base = other
+                    .as_deref()
+                    .map(|n| n.rsplit('/').next().unwrap_or(n).trim_end_matches(".prompt").to_string())
+                    .unwrap_or_else(|| "my-prompt".to_string());
                 // A theme that draws symbols keeps saying so in the copy, in its front matter.
                 let text = config::theme_ps1(&self.dir, other.as_deref().unwrap_or(prompt::DEFAULT_THEME))
                     .map(|ps1| {

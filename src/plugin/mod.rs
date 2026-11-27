@@ -10,6 +10,7 @@
 pub mod cmd;
 pub mod hosts;
 pub mod proto;
+pub mod snippets;
 pub mod spec;
 pub mod transport;
 pub mod trust;
@@ -51,3 +52,5 @@ mod trust_tests;
 mod cmd_tests;
 #[cfg(test)]
 mod hosts_tests;
+#[cfg(test)]
+mod snippets_tests;

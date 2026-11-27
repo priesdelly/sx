@@ -487,6 +487,28 @@ sx runs the command without a shell.
 The plugin gets a short environment, and the names in `pass_env` of its `[plugins.<name>]` table in `config.toml`.
 A plugin that fails never stops a connection.
 
+### Snippets from a plugin
+
+A plugin can give snippets.
+When you enable the plugin, sx shows each snippet with its size, and you approve the text.
+sx keeps the approved text in the `plugins` folder of the config directory.
+It never writes it to `snippets/`.
+
+A snippet of a plugin shows on the Snippets page and on the Profiles page as `<plugin>/<snippet>`.
+You turn it on for a profile or for a host like any other snippet.
+It is read-only.
+To change it, copy it with `Ctrl-Y` on the Snippets page.
+The copy is a snippet of your own.
+
+`sx plugin refresh` asks the plugin again.
+If the text is not the text that you approved, sx keeps the approved text in use.
+`sx plugin list` and `sx plugin status` tell you that the text changed.
+Run `sx plugin enable <name>` to read the new text and approve it.
+
+A plugin can have 500 snippets and 8 KiB of text.
+sx refuses the whole answer when a snippet name is not valid or comes twice.
+When you disable or remove a plugin, its snippets are gone, and a profile that lists one sends nothing for it.
+
 ### Hosts from a plugin
 
 A plugin can change the host list.

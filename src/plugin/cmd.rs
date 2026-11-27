@@ -11,19 +11,14 @@ use crate::config::{self, Config};
 use crate::log;
 
 use super::hosts;
-use super::proto::KNOWN_CAPS;
+use super::proto::{KNOWN_CAPS, SnippetItem};
+use super::snippets;
 use super::spec::{PluginSpec, check_command, check_name};
 use super::transport::Transport;
 use super::trust::{self, Approval};
 use super::transport_for;
 
 pub const USAGE: &str = "usage: sx plugin list | add <name> -- <command> [args] | remove <name> | enable <name> [--yes] | disable <name> | status [name] | refresh | move <name> <first|last|up|down>";
-
-/// The hash of what the plugins of this sx version send to a server. No capability sends content
-/// yet, so it is the hash of nothing.
-fn current_hash(_name: &str) -> String {
-    trust::content_hash(&[])
-}
 
 pub fn add(cfg: &mut Config, name: &str, command: Vec<String>) -> Result<(), String> {
     check_name(name)?;
@@ -100,21 +95,25 @@ pub struct Review {
     pub grant: Vec<String>,
     /// Capabilities that the plugin offers and this sx does not have.
     pub ignored: Vec<String>,
+    /// The snippets that the user approves, when `snippets` is in `grant`.
+    pub snippets: Vec<SnippetItem>,
 }
 
 /// Starts the plugin once, to see what it offers.
 pub fn review(cfg: &Config, name: &str, transport: &mut dyn Transport) -> Result<Review, String> {
     let spec = cfg.plugins.get(name).ok_or_else(|| format!("no plugin named {name}"))?;
     let run = transport.exchange(&[], spec.timeout()).map_err(|e| e.to_string())?;
-    let (grant, ignored) = run.hello.caps.iter().cloned().partition(|c| KNOWN_CAPS.contains(&c.as_str()));
+    let (grant, ignored): (Vec<String>, Vec<String>) = run.hello.caps.iter().cloned().partition(|c| KNOWN_CAPS.contains(&c.as_str()));
     let title = if run.hello.version.is_empty() { run.hello.name.clone() } else { format!("{} {}", run.hello.name, run.hello.version) };
-    Ok(Review { name: name.to_string(), command: spec.command.clone(), title, grant, ignored })
+    let texts = if grant.iter().any(|c| c == snippets::CAP) { snippets::fetch(spec, transport)? } else { Vec::new() };
+    Ok(Review { name: name.to_string(), command: spec.command.clone(), title, grant, ignored, snippets: texts })
 }
 
 /// What a capability lets a plugin do, for the question that the user answers.
 fn describe(cap: &str) -> &'static str {
     match cap {
         "hosts" => "read your host list (names, host names, users, ports) and change it",
+        "snippets" => "send the snippets below to your servers, as read-only snippets",
         _ => "",
     }
 }
@@ -129,6 +128,12 @@ pub fn show(r: &Review) -> String {
             out.push_str(&format!("  {cap}: {}\n", describe(cap)));
         }
     }
+    if !r.snippets.is_empty() {
+        out.push_str(&format!("snippets ({} bytes, {}):\n", snippets::size(&r.snippets), snippets::hash(&r.snippets)));
+        for s in &r.snippets {
+            out.push_str(&format!("  {}/{}  {} bytes\n", r.name, s.name, s.content.len()));
+        }
+    }
     if !r.ignored.is_empty() {
         out.push_str(&format!("not supported by this sx, ignored: {}\n", r.ignored.join(", ")));
     }
@@ -140,19 +145,30 @@ pub fn approve(cfg: &mut Config, r: &Review) -> Result<(), String> {
     let spec = cfg.plugins.get_mut(&r.name).ok_or_else(|| format!("no plugin named {}", r.name))?;
     spec.enabled = true;
     spec.caps = r.grant.clone();
-    spec.approved_hash = current_hash(&r.name);
+    spec.approved_hash = snippets::hash(&r.snippets);
     Ok(())
 }
 
 /// What a live check of one plugin found, as lines for the screen.
 pub fn status(cfg: &Config, name: &str, transport: &mut dyn Transport) -> Result<Vec<String>, String> {
     let spec = cfg.plugins.get(name).ok_or_else(|| format!("no plugin named {name}"))?;
-    let state = match trust::approval(spec, &current_hash(name)) {
+    // The text that the plugin gives now, when the user approved snippets.
+    let live = if spec.enabled && spec.caps.iter().any(|c| c == snippets::CAP) { Some(snippets::fetch(spec, transport)) } else { None };
+    let current = match &live {
+        Some(Ok(items)) => snippets::hash(items),
+        _ => spec.approved_hash.clone(),
+    };
+    let state = match trust::approval(spec, &current) {
         Approval::Off => "off",
         Approval::Approved => "on",
-        Approval::Changed => "on, the content changed and needs a new approval",
+        Approval::Changed => "on, the snippets changed: run sx plugin enable again to approve them",
     };
     let mut lines = vec![format!("{name}: {state}"), format!("  command: {}", quote_all(&spec.command))];
+    match &live {
+        Some(Ok(items)) => lines.push(format!("  snippets: {}, {} bytes of at most {}", items.len(), snippets::size(items), snippets::MAX_BYTES)),
+        Some(Err(e)) => lines.push(format!("  fails: snippets: {e}")),
+        None => {}
+    }
     match transport.exchange(&[], spec.timeout()) {
         Ok(run) => {
             let title = if run.hello.version.is_empty() { run.hello.name.clone() } else { format!("{} {}", run.hello.name, run.hello.version) };
@@ -224,11 +240,15 @@ pub fn run(args: &[String]) -> ExitCode {
             if cfg.plugins.is_empty() {
                 println!("no plugins. Add one with: sx plugin add <name> -- <command>");
             }
+            let cache = snippets::load(&dir);
             for (i, (name, spec)) in super::ordered(&cfg).into_iter().enumerate() {
-                let state = match trust::approval(spec, &current_hash(name)) {
-                    Approval::Off => "off",
-                    Approval::Approved => "on",
-                    Approval::Changed => "changed",
+                // A refresh marks a plugin whose snippets changed.
+                let state = if !spec.enabled {
+                    "off"
+                } else if cache.get(name).is_some_and(|e| e.changed) {
+                    "changed"
+                } else {
+                    "on"
                 };
                 println!("{:<3}{name:<16} {state:<8} {}", i + 1, quote_all(&spec.command));
             }
@@ -248,6 +268,7 @@ pub fn run(args: &[String]) -> ExitCode {
         ["remove", name] => match remove(&mut cfg, name) {
             Ok(()) => {
                 hosts::forget(&dir);
+                snippets::forget(&dir, name);
                 save(&cfg)
             }
             Err(e) => fail(e),
@@ -255,6 +276,7 @@ pub fn run(args: &[String]) -> ExitCode {
         ["disable", name] => match disable(&mut cfg, name) {
             Ok(()) => {
                 hosts::forget(&dir);
+                snippets::forget(&dir, name);
                 save(&cfg)
             }
             Err(e) => fail(e),
@@ -268,6 +290,20 @@ pub fn run(args: &[String]) -> ExitCode {
         },
         ["refresh"] => {
             let active = hosts::active(&cfg);
+            let mut snippets_ok = true;
+            for (name, result) in snippets::refresh(&cfg, &dir) {
+                match result {
+                    Ok(f) if f.changed => {
+                        snippets_ok = false;
+                        log::warn(format!("{name}: the snippets are not the ones you approved, the approved ones stay in use. Run: sx plugin enable {name}"));
+                    }
+                    Ok(f) => println!("{name}: {} snippets, {} bytes", f.count, f.bytes),
+                    Err(e) => {
+                        snippets_ok = false;
+                        log::error(format!("{name}: snippets: {e}"));
+                    }
+                }
+            }
             if active.is_empty() {
                 println!("no plugin is on with hosts approved");
             }
@@ -283,8 +319,10 @@ pub fn run(args: &[String]) -> ExitCode {
             if let Some(name) = &refreshed.stopped_by {
                 println!("{name} ended the chain, the plugins after it were not asked");
             }
-            if refreshed.all_ok() {
+            if refreshed.all_ok() && snippets_ok {
                 ExitCode::SUCCESS
+            } else if refreshed.all_ok() {
+                ExitCode::FAILURE
             } else {
                 log::warn("a plugin failed, so the saved hosts are as they were");
                 ExitCode::FAILURE
@@ -312,6 +350,9 @@ pub fn run(args: &[String]) -> ExitCode {
             }
             if let Err(e) = approve(&mut cfg, &r) {
                 return fail(e);
+            }
+            if let Err(e) = snippets::store(&dir, name, r.snippets.clone()) {
+                return fail(format!("cannot save the snippets: {e}"));
             }
             let code = save(&cfg);
             if code == ExitCode::SUCCESS {

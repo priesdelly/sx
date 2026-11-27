@@ -20,7 +20,7 @@ fn mock_child() {
         let _ = out.flush();
     }
     fn hello(id: u64, protocol: u64, name: &str, version: &str) {
-        reply(id, json!({"type": "hello", "protocol": protocol, "name": name, "version": version, "caps": ["hosts"], "transports": ["stdio"]}));
+        reply(id, json!({"type": "hello", "protocol": protocol, "name": name, "version": version, "caps": ["hosts", "snippets"], "transports": ["stdio"]}));
     }
 
     let Ok(mode) = std::env::var("SX_MOCK_PLUGIN") else { return };
@@ -71,6 +71,17 @@ fn mock_child() {
                     _ => list.push(json!({"alias": "web1", "hostname": "10.0.0.1", "user": "deploy", "port": 2222, "tags": ["prod"], "meta": {"region": "eu"}})),
                 }
                 reply(id, json!({"type": "hosts", "hosts": list, "stop": stop}));
+            }
+            ("snippets", "snippets_error") => reply(id, json!({"type": "error", "code": "internal", "message": "no snippets"})),
+            ("snippets", mode) => {
+                let list = match mode {
+                    "bad_name" => json!([{"name": "../x", "content": "echo hi\n"}]),
+                    "twice" => json!([{"name": "a", "content": ""}, {"name": "a", "content": ""}]),
+                    "big" => json!([{"name": "big", "content": "#".repeat(9 * 1024)}]),
+                    "changed" => json!([{"name": "aliases", "content": "alias ll='ls -la'\n"}]),
+                    _ => json!([{"name": "aliases", "content": "alias ll='ls -l'\n"}, {"name": "basics.vim", "content": "set number\n"}]),
+                };
+                reply(id, json!({"type": "snippets", "snippets": list}));
             }
             _ => reply(id, json!({"type": "error", "code": "unsupported", "message": "unknown request"})),
         }
@@ -141,7 +152,7 @@ fn the_handshake_and_a_request_work_with_a_real_process() {
     let input = HostItem { alias: "alpha".into(), ..HostItem::default() };
     let run = plugin.exchange(&[Request::Hosts { hosts: vec![input] }], SECS).unwrap();
     assert_eq!(run.hello.name, "mock");
-    assert_eq!(run.hello.caps, ["hosts"]);
+    assert_eq!(run.hello.caps, ["hosts", "snippets"]);
     let [Reply::Hosts { hosts, stop }] = run.replies.as_slice() else { panic!("{:?}", run.replies) };
     assert!(!stop);
     assert_eq!(hosts.len(), 2, "the list that was sent, and one more");

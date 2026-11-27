@@ -21,7 +21,7 @@ pub const MAX_LINE: usize = 4 * 1024 * 1024;
 pub const MAX_STDERR: usize = 64 * 1024;
 
 /// The capabilities that this sx can use. A plugin may offer others, and sx ignores them.
-pub const KNOWN_CAPS: &[&str] = &["hosts"];
+pub const KNOWN_CAPS: &[&str] = &["hosts", "snippets"];
 
 /// The only transport that exists today.
 pub const TRANSPORT_STDIO: &str = "stdio";
@@ -44,6 +44,8 @@ pub enum Request {
     Hello { sx_version: String, protocols: Vec<u32>, transports: Vec<String> },
     /// Sends the host list as it is now. The plugin answers with the list it wants.
     Hosts { hosts: Vec<HostItem> },
+    /// Asks for the snippets of the plugin.
+    Snippets {},
 }
 
 /// What a plugin answers.
@@ -57,6 +59,8 @@ pub enum Reply {
         #[serde(default)]
         stop: bool,
     },
+    /// The snippets of the plugin. sx keeps them read-only.
+    Snippets { snippets: Vec<SnippetItem> },
     Error { code: ErrorCode, message: String },
 }
 
@@ -73,6 +77,14 @@ pub struct HelloReply {
     pub caps: Vec<String>,
     #[serde(default)]
     pub transports: Vec<String>,
+}
+
+/// One snippet from a plugin. It is shell text, or vim, tmux, inputrc or prompt text: the name says
+/// which, as for a snippet of the user.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct SnippetItem {
+    pub name: String,
+    pub content: String,
 }
 
 /// One host in the list that sx sends to a plugin and that the plugin sends back.
