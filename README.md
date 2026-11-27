@@ -567,6 +567,10 @@ sx gives ssh the host name, the user and the port that the plugin set.
 Your own ssh arguments come first, so they win.
 In the `source` column, a host that a plugin added shows the name of the plugin.
 
+A plugin can also give a host tags and facts, such as a role or an instance id.
+The search box on the Hosts page matches a tag and the value of a fact, without regard to case.
+Plugins cannot add a column to the Hosts page.
+
 The order of the plugins is the order that `sx plugin list` shows.
 A new plugin goes last.
 `sx plugin move <name> <first|last|up|down>` changes the order.

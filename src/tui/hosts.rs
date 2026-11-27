@@ -145,7 +145,7 @@ impl App {
         let mut idx: Vec<usize> = (0..self.hosts.len())
             .filter(|&i| {
                 let h = &self.hosts[i];
-                fuzzy(needle, &format!("{} {}", h.alias, self.target_of(h)))
+                fuzzy(needle, &format!("{} {}", h.alias, self.target_of(h))) || h.info.contains(needle)
             })
             .collect();
         idx.sort_by(|&a, &b| self.compare(a, b));

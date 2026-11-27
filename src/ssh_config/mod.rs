@@ -31,6 +31,14 @@ pub struct HostInfo {
     pub meta: std::collections::BTreeMap<String, String>,
 }
 
+impl HostInfo {
+    /// Whether the text is in a tag or in the value of a meta entry, ignoring case.
+    pub fn contains(&self, text: &str) -> bool {
+        let text = text.trim().to_lowercase();
+        !text.is_empty() && self.tags.iter().chain(self.meta.values()).any(|t| t.to_lowercase().contains(&text))
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HostEntry {
     pub alias: String,

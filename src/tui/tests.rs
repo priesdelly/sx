@@ -3234,3 +3234,23 @@ fn a_plugin_snippet_is_copied_to_a_name_of_the_user() {
     assert!(app.editor_focus, "the copy can be edited");
     assert!(config::list_snippets(&app.dir).contains(&"inv/deploy".to_string()), "the original stays");
 }
+
+#[test]
+fn the_search_also_matches_the_tags_and_the_meta_values_of_a_host() {
+    let (_t, mut app) = app();
+    app.hosts[1].info.tags = vec!["Database".into(), "eu-west".into()];
+    app.hosts[2].info.meta.insert("owner".into(), "Payments Team".into());
+    assert_eq!(order(&app), ["alpha", "beta", "gamma"]);
+    typed(&mut app, "database");
+    assert_eq!(order(&app), ["beta"], "a tag, without regard to case");
+    for _ in 0.."database".len() {
+        key(&mut app, KeyCode::Backspace);
+    }
+    typed(&mut app, "payments");
+    assert_eq!(order(&app), ["gamma"], "the value of a meta entry");
+    for _ in 0.."payments".len() {
+        key(&mut app, KeyCode::Backspace);
+    }
+    typed(&mut app, "owner");
+    assert!(order(&app).is_empty(), "the key of a meta entry is not searched");
+}

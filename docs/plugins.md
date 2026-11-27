@@ -100,8 +100,8 @@ Only `alias` is required. The fields of a host are:
 |---|---|
 | `alias` | The name that ssh gets. sx uses it to tell the hosts apart. |
 | `hostname`, `user`, `port` | Passed to ssh. |
-| `tags` | Words about the host, such as a role or a region. |
-| `meta` | Facts about the host, as text: a map from a key to a value. |
+| `tags` | Words about the host, such as a role or a region. The search box of the Hosts page matches them. |
+| `meta` | Facts about the host, as text: a map from a key to a value. The search box matches the values. |
 | `source` | Where the host came from: `config`, `known_hosts` or the name of a plugin. sx sets it in what it sends. sx ignores it in what comes back. |
 
 The answer can have `"stop":true` next to `hosts`.
