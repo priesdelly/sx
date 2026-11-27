@@ -3335,6 +3335,7 @@ fn space_shows_the_review_and_y_turns_the_plugin_on() {
     assert!(app.cfg.plugin_envs.contains_key("mock/prod") && app.cfg.plugin_profiles.contains_key("mock/ops"));
     let screen = render(&mut app);
     assert!(screen.contains("on ") && screen.contains("2 snippets, 1 profiles, 1 environments"), "{screen}");
+    assert!(screen.contains("mock/ops") && screen.contains("mock/prod"), "the names of what it gives: {screen}");
     assert!(config::Config::load(&app.dir).unwrap().plugins["mock"].enabled, "it is saved");
 }
 

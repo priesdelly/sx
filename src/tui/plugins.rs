@@ -269,7 +269,7 @@ impl App {
             self.hits.plug_list = Rect::default();
             return;
         }
-        let detail_h = if area.height >= 14 { 9 } else { 0 };
+        let detail_h = if area.height >= 16 { 11 } else { 0 };
         let [list_a, detail_a] = Layout::vertical([Constraint::Min(3), Constraint::Length(detail_h)]).areas(area);
         let block = Block::bordered().title(" Plugins, in the order they run ");
         let inner = block.inner(list_a);
@@ -310,7 +310,7 @@ impl App {
             return;
         };
         let spec = &self.cfg.plugins[&name];
-        let key = |t: &str| Span::styled(format!(" {t:<10}"), dim);
+        let key = |t: &str| Span::styled(format!(" {t:<13}"), dim);
         let mut lines = vec![Line::from(vec![key("command"), Span::raw(cmd::quote_all(&spec.command))])];
         let approved = if spec.enabled { spec.caps.join(", ") } else { "nothing: it is off".to_string() };
         lines.push(Line::from(vec![key("approved"), Span::raw(approved)]));
@@ -320,6 +320,20 @@ impl App {
                 key("approved"),
                 Span::raw(format!("{} snippets, {} profiles, {} environments", c.snippets.len(), c.profiles.len(), c.envs.len())),
             ]));
+        }
+        if let Some(e) = self.plug_cache.get(&name) {
+            let names = |list: Vec<String>| match list.len() {
+                0 => String::new(),
+                n if n > 6 => format!("{} and {} more", list[..6].join(", "), n - 6),
+                _ => list.join(", "),
+            };
+            let profiles = names(e.content.profiles.iter().map(|p| format!("{name}/{}", p.name)).collect());
+            let envs = names(e.content.envs.iter().map(|v| format!("{name}/{}", v.name)).collect());
+            for (what, list) in [("profiles", profiles), ("environments", envs)] {
+                if !list.is_empty() {
+                    lines.push(Line::from(vec![key(what), Span::raw(list)]));
+                }
+            }
         }
         if let Some(note) = self.plug_notes.get(&name) {
             lines.push(Line::from(vec![key("content"), Span::raw(note.clone())]));
