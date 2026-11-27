@@ -21,7 +21,7 @@ pub const MAX_LINE: usize = 4 * 1024 * 1024;
 pub const MAX_STDERR: usize = 64 * 1024;
 
 /// The capabilities that this sx can use. A plugin may offer others, and sx ignores them.
-pub const KNOWN_CAPS: &[&str] = &["hosts", "snippets", "profiles", "envs"];
+pub const KNOWN_CAPS: &[&str] = &["hosts", "snippets", "profiles", "envs", "hook.before_connect", "hook.after_disconnect"];
 
 /// The only transport that exists today.
 pub const TRANSPORT_STDIO: &str = "stdio";
@@ -50,6 +50,24 @@ pub enum Request {
     Profiles {},
     /// Asks for the environments of the plugin.
     Envs {},
+    /// A connection is about to start. The plugin can refuse it or add ssh options.
+    BeforeConnect {
+        host: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        hostname: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        user: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        port: Option<u16>,
+        /// The name of the environment of the host.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        env: Option<String>,
+        /// Where the host came from: `config`, `known_hosts` or the name of a plugin.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        source: Option<String>,
+    },
+    /// A connection ended. The plugin only answers that it got the message.
+    AfterDisconnect { host: String, exit_code: i32, duration_ms: u64 },
 }
 
 /// What a plugin answers.
@@ -69,6 +87,16 @@ pub enum Reply {
     Profiles { profiles: Vec<ProfileItem> },
     /// The environments of the plugin. sx keeps them read-only.
     Envs { envs: Vec<EnvItem> },
+    /// The answer to `before_connect`. `block` refuses the connection and `reason` says why.
+    /// `ssh_args` are options that sx checks, and then adds after the ones of the user.
+    BeforeConnect {
+        action: HookAction,
+        #[serde(default)]
+        reason: String,
+        #[serde(default)]
+        ssh_args: Vec<String>,
+    },
+    AfterDisconnect {},
     Error { code: ErrorCode, message: String },
 }
 
@@ -168,6 +196,14 @@ pub struct HostItem {
     /// it sends. sx ignores it in what comes back.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,
+}
+
+/// What a `before_connect` hook decides.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum HookAction {
+    Allow,
+    Block,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]

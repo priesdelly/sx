@@ -116,6 +116,8 @@ fn describe(cap: &str) -> &'static str {
         "snippets" => "send the snippets below to your servers, as read-only snippets",
         "envs" => "add the environments below. They set a badge, a title, a confirmation and guarded commands for the hosts that have them, read-only",
         "profiles" => "add the profiles below, which choose a prompt and snippets for the hosts that use them, read-only",
+        "hook.before_connect" => "run before every connection, see the host you connect to, refuse the connection, and add some ssh options (none that run a program)",
+        "hook.after_disconnect" => "be told when a connection ends: the host, the exit code and how long it took",
         _ => "",
     }
 }

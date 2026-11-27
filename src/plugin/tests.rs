@@ -19,7 +19,7 @@ fn mock_child() {
         let _ = out.flush();
     }
     fn hello(id: u64, protocol: u64, name: &str, version: &str) {
-        reply(id, json!({"type": "hello", "protocol": protocol, "name": name, "version": version, "caps": ["hosts", "snippets", "profiles", "envs"], "transports": ["stdio"]}));
+        reply(id, json!({"type": "hello", "protocol": protocol, "name": name, "version": version, "caps": ["hosts", "snippets", "profiles", "envs", "hook.before_connect", "hook.after_disconnect"], "transports": ["stdio"]}));
     }
 
     let Ok(mode) = std::env::var("SX_MOCK_PLUGIN") else { return };
@@ -71,6 +71,17 @@ fn mock_child() {
                 }
                 reply(id, json!({"type": "hosts", "hosts": list, "stop": stop}));
             }
+            ("before_connect", "hook_error") => reply(id, json!({"type": "error", "code": "internal", "message": "no hook"})),
+            ("before_connect", mode) => {
+                let (action, reason, args) = match mode {
+                    "hook_block" => ("block", format!("host {} is frozen", msg["host"].as_str().unwrap_or("")), json!([])),
+                    "hook_args" => ("allow", String::new(), json!(["-o", "ServerAliveInterval=30", "-J", "jump"])),
+                    "hook_bad_args" => ("allow", String::new(), json!(["-o", "ProxyCommand=sh -c x"])),
+                    _ => ("allow", String::new(), json!([])),
+                };
+                reply(id, json!({"type": "before_connect", "action": action, "reason": reason, "ssh_args": args}));
+            }
+            ("after_disconnect", _) => reply(id, json!({"type": "after_disconnect"})),
             ("envs", "envs_error") => reply(id, json!({"type": "error", "code": "internal", "message": "no envs"})),
             ("envs", mode) => {
                 let list = match mode {

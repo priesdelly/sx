@@ -12,7 +12,7 @@ fn the_handshake_and_a_request_work_with_a_real_process() {
     let input = HostItem { alias: "alpha".into(), ..HostItem::default() };
     let run = plugin.exchange(&[Request::Hosts { hosts: vec![input] }], SECS).unwrap();
     assert_eq!(run.hello.name, "mock");
-    assert_eq!(run.hello.caps, ["hosts", "snippets", "profiles", "envs"]);
+    assert_eq!(run.hello.caps, ["hosts", "snippets", "profiles", "envs", "hook.before_connect", "hook.after_disconnect"]);
     let [Reply::Hosts { hosts, stop }] = run.replies.as_slice() else { panic!("{:?}", run.replies) };
     assert!(!stop);
     assert_eq!(hosts.len(), 2, "the list that was sent, and one more");

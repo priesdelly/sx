@@ -127,7 +127,7 @@ fn the_review_lists_the_snippets_and_approving_stores_their_hash() {
     assert!(text.contains("inv/aliases") && text.contains("inv/basics.vim") && text.contains("read-only"), "{text}");
     approve(&mut cfg, &r).unwrap();
     assert_eq!(cfg.plugins["inv"].approved_hash, hash(&r.content));
-    assert_eq!(cfg.plugins["inv"].caps, ["hosts", "snippets", "profiles", "envs"]);
+    assert_eq!(cfg.plugins["inv"].caps, ["hosts", "snippets", "profiles", "envs", "hook.before_connect", "hook.after_disconnect"]);
 }
 
 #[test]
