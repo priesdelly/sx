@@ -46,11 +46,3 @@ pub fn transport_for(name: &str, spec: &PluginSpec, home: &std::path::Path) -> t
 
 #[cfg(test)]
 mod tests;
-#[cfg(test)]
-mod trust_tests;
-#[cfg(test)]
-mod cmd_tests;
-#[cfg(test)]
-mod hosts_tests;
-#[cfg(test)]
-mod content_tests;

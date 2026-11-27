@@ -1,14 +1,14 @@
-use super::cmd::{Place, add, approve, disable, move_plugin, quote_all, remove, review, show, status};
-use super::proto::HelloReply;
-use super::transport::{Exchange, PluginError, Transport};
-use super::trust::{Approval, approval};
+use super::{Place, add, approve, disable, move_plugin, quote_all, remove, review, show, status};
+use crate::plugin::proto::HelloReply;
+use crate::plugin::transport::{Exchange, PluginError, Transport};
+use crate::plugin::trust::{Approval, approval};
 use crate::config::Config;
 use std::time::Duration;
 
 struct Fake(Result<Exchange, PluginError>);
 
 impl Transport for Fake {
-    fn exchange(&mut self, _: &[super::proto::Request], _: Duration) -> Result<Exchange, PluginError> {
+    fn exchange(&mut self, _: &[crate::plugin::proto::Request], _: Duration) -> Result<Exchange, PluginError> {
         self.0.clone()
     }
 }
@@ -80,7 +80,7 @@ fn approve_turns_it_on_with_only_the_granted_capabilities() {
     let spec = &cfg.plugins["inv"];
     assert!(spec.enabled);
     assert_eq!(spec.caps, ["hosts"], "the capability this sx does not know is not approved");
-    assert_eq!(approval(spec, &super::trust::content_hash(&[])), Approval::Approved);
+    assert_eq!(approval(spec, &crate::plugin::trust::content_hash(&[])), Approval::Approved);
 }
 
 #[test]
@@ -113,7 +113,7 @@ fn a_command_is_shown_with_quotes_where_a_space_needs_them() {
 }
 
 fn names(cfg: &Config) -> Vec<String> {
-    super::ordered(cfg).into_iter().map(|(n, _)| n.to_string()).collect()
+    crate::plugin::ordered(cfg).into_iter().map(|(n, _)| n.to_string()).collect()
 }
 
 fn three() -> Config {

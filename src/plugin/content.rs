@@ -324,3 +324,6 @@ pub fn refresh_with(cfg: &Config, dir: &Path, make: &mut dyn FnMut(&str, &Plugin
     let _ = save(dir, &cache);
     out
 }
+
+#[cfg(test)]
+mod tests;

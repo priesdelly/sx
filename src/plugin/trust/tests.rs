@@ -1,5 +1,5 @@
-use super::spec::{PluginSpec, check_command, check_name};
-use super::trust::{Approval, Item, allowed_caps, approval, content_hash, new_caps};
+use crate::plugin::spec::{PluginSpec, check_command, check_name};
+use super::{Approval, Item, allowed_caps, approval, content_hash, new_caps};
 use crate::config::Config;
 
 fn item<'a>(kind: &'a str, name: &'a str, content: &'a str) -> Item<'a> {

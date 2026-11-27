@@ -1,12 +1,12 @@
 use std::time::Duration;
 
-use super::hosts::{
+use super::{
     CAP, Delta, MAX_HOSTS, active, apply, diff, fetch, forget, interpret, load_delta, load_with_plugins, refresh_with, run_chain_with, save_delta, to_item, valid,
 };
-use super::proto::{ErrorCode, HelloReply, HostItem, Reply, Request};
-use super::spec::PluginSpec;
-use super::tests::mock;
-use super::transport::{Exchange, PluginError, Transport};
+use crate::plugin::proto::{ErrorCode, HelloReply, HostItem, Reply, Request};
+use crate::plugin::spec::PluginSpec;
+use crate::plugin::tests::mock;
+use crate::plugin::transport::{Exchange, PluginError, Transport};
 use crate::config::Config;
 use crate::ssh_config::{HostEntry, Source};
 
@@ -64,7 +64,7 @@ fn base() -> Vec<HostEntry> {
 }
 
 /// Runs the chain of these plugins, each given by its name and what it does.
-fn chain(plugins: Vec<(&str, Script)>, base: &[HostEntry]) -> (Delta, super::hosts::Refreshed) {
+fn chain(plugins: Vec<(&str, Script)>, base: &[HostEntry]) -> (Delta, super::Refreshed) {
     let list: Vec<(String, PluginSpec)> = plugins.iter().map(|(n, _)| (n.to_string(), on())).collect();
     let mut scripts: Vec<(String, Option<Script>)> = plugins.into_iter().map(|(n, s)| (n.to_string(), Some(s))).collect();
     run_chain_with(&list, base, &mut |name, _| {
@@ -350,7 +350,7 @@ fn the_host_list_is_the_ssh_files_with_the_saved_changes() {
     cfg.plugins.insert("inv".into(), on());
     let mut d = Delta::default();
     d.removed.push("beta".into());
-    d.added.push(super::hosts::Added { plugin: "inv".into(), item: item("web1") });
+    d.added.push(super::Added { plugin: "inv".into(), item: item("web1") });
     save_delta(tmp.path(), &d).unwrap();
     assert_eq!(aliases(&load_with_plugins(Some(home.path()), &cfg, tmp.path())), ["alpha", "web1"]);
     cfg.plugins.get_mut("inv").unwrap().enabled = false;

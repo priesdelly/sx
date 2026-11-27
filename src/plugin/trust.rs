@@ -63,3 +63,6 @@ pub fn approval(spec: &PluginSpec, current_hash: &str) -> Approval {
         Approval::Changed
     }
 }
+
+#[cfg(test)]
+mod tests;

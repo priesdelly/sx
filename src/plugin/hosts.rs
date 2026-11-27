@@ -359,3 +359,6 @@ pub fn load_with_plugins(home: Option<&Path>, cfg: &Config, dir: &Path) -> Vec<H
     }
     apply(base, &load_delta(dir))
 }
+
+#[cfg(test)]
+mod tests;

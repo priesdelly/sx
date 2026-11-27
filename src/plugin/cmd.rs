@@ -422,3 +422,6 @@ pub fn run(args: &[String]) -> ExitCode {
         _ => fail(USAGE),
     }
 }
+
+#[cfg(test)]
+mod tests;

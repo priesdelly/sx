@@ -1,8 +1,8 @@
-use super::cmd::{approve, review, show, status};
-use super::proto::SnippetItem;
-use super::content::{CAP, Content, ENVS_CAP, PROFILES_CAP, Entry, MAX_BYTES, fetch, forget, hash, load, names, read, refresh_with, size, store};
-use super::spec::PluginSpec;
-use super::tests::mock;
+use crate::plugin::cmd::{approve, review, show, status};
+use crate::plugin::proto::SnippetItem;
+use super::{CAP, Content, ENVS_CAP, PROFILES_CAP, Entry, MAX_BYTES, fetch, forget, hash, load, names, read, refresh_with, size, store};
+use crate::plugin::spec::PluginSpec;
+use crate::plugin::tests::mock;
 use crate::config::{self, Config};
 
 fn item(name: &str, content: &str) -> SnippetItem {
@@ -53,7 +53,7 @@ fn the_hash_follows_the_text_and_not_the_order() {
     assert_eq!(hash_of(&[a.clone(), b.clone()]), hash_of(&[b.clone(), a.clone()]));
     assert_ne!(hash_of(&[a.clone(), b.clone()]), hash_of(&[a.clone(), item("b", "3")]));
     assert_ne!(hash_of(std::slice::from_ref(&a)), hash_of(&[item("a1", "")]), "a text moved to the name gives another hash");
-    assert_eq!(hash(&Content::default()), super::trust::content_hash(&[]));
+    assert_eq!(hash(&Content::default()), crate::plugin::trust::content_hash(&[]));
 }
 
 #[test]
@@ -210,7 +210,7 @@ fn the_hash_follows_the_profiles() {
 fn a_profile_of_a_plugin_is_named_with_the_plugin_and_points_at_its_own_snippets() {
     let tmp = tempfile::tempdir().unwrap();
     let _ = approved(tmp.path(), "ok");
-    let all = super::content::profiles(tmp.path());
+    let all = super::profiles(tmp.path());
     assert_eq!(all.keys().collect::<Vec<_>>(), ["inv/ops"]);
     let p = &all["inv/ops"];
     assert_eq!(p.snippets, ["inv/aliases", "inv/basics.vim"]);
@@ -247,7 +247,7 @@ fn a_refresh_marks_a_plugin_whose_profile_changed() {
     let out = refresh_with(&cfg, tmp.path(), &mut |_, _| Box::new(mock("profile_changed")));
     let found = out[0].1.as_ref().unwrap();
     assert!(found.changed && found.profiles == 1);
-    assert_eq!(super::content::profiles(tmp.path())["inv/ops"].snippets, ["inv/aliases", "inv/basics.vim"], "the approved profile stays");
+    assert_eq!(super::profiles(tmp.path())["inv/ops"].snippets, ["inv/aliases", "inv/basics.vim"], "the approved profile stays");
 }
 
 #[test]
@@ -317,7 +317,7 @@ fn a_refresh_marks_a_plugin_whose_environment_changed() {
     let cfg = approved(tmp.path(), "ok");
     let out = refresh_with(&cfg, tmp.path(), &mut |_, _| Box::new(mock("env_changed")));
     assert!(out[0].1.as_ref().unwrap().changed);
-    assert_eq!(super::content::envs(tmp.path())["inv/prod"].guard, ["rm -r*"], "the approved environment stays");
+    assert_eq!(super::envs(tmp.path())["inv/prod"].guard, ["rm -r*"], "the approved environment stays");
 }
 
 #[test]
