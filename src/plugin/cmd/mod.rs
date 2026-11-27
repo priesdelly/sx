@@ -425,10 +425,10 @@ pub fn run(args: &[String]) -> ExitCode {
         ["init", language] => {
             let Ok(here) = std::env::current_dir() else { return fail("cannot find the current directory") };
             match examples::init(language, &here) {
-                Ok(path) => {
-                    let runner = examples::find(language).map_or("", |e| e.runner);
-                    log::ok_out(format!("wrote {}", path.display()));
-                    println!("add it with: sx plugin add example -- {runner} {}", quote(&path.display().to_string()));
+                Ok(folder) => {
+                    log::ok_out(format!("wrote {}", folder.display()));
+                    let command = examples::find(language).map_or_else(|_| Vec::new(), |e| (e.command)(&folder));
+                    println!("add it with: sx plugin add example -- {}", quote_all(&command));
                     ExitCode::SUCCESS
                 }
                 Err(e) => fail(e),

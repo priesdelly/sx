@@ -1,8 +1,8 @@
-#!/usr/bin/env python3
 """An example plugin for sx: it adds one host and one snippet.
 
 sx starts this program and talks to it with one JSON message per line, on stdin and stdout.
-Add it with:  sx plugin add example -- python3 /path/to/example-plugin.py
+This folder is a uv project. Add the plugin with:
+    sx plugin add example -- uv run --directory /path/to/example-plugin-python main.py
 Then turn it on with:  sx plugin enable example
 The guide is docs/plugins.md in the sx repository.
 """

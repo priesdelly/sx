@@ -1,0 +1,6 @@
+[project]
+name = "example-plugin"
+version = "1.0.0"
+description = "An example plugin for sx"
+requires-python = ">=3.10"
+dependencies = []

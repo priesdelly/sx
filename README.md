@@ -509,12 +509,13 @@ sx plugin move <name> <first|last|up|down> # change the order in which the plugi
 sx plugin list                             # show the saved plugins and if they are on
 sx plugin disable <name>                   # turn it off and forget what you approved
 sx plugin remove <name>                    # delete it
-sx plugin init <bash|python|node>          # write an example plugin to the current directory
+sx plugin init <python|node>               # write an example plugin to a new folder
 ```
 
-`init` writes a small example plugin and says how to add it.
+`init` writes a small example project and says how to add it.
+The Python example is a uv project, and the Node example is a TypeScript project.
+Both add a host and a snippet.
 The examples are in `examples/plugins/`.
-The Python and Node examples add a host and a snippet, and the bash example adds a snippet.
 The Plugins page of the TUI does the same.
 A plugin is off until you turn it on.
 `enable` asks you first, and `--yes` skips the question.

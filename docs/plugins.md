@@ -24,20 +24,19 @@ It grows with each thing a plugin can do.
 
 ## A first plugin
 
-Run `sx plugin init python`, `sx plugin init node` or `sx plugin init bash`.
-sx writes the example plugin to the current directory, and the same files are in `examples/plugins/` in the repository.
-Each example answers the handshake and then answers the requests that it offers:
+Run `sx plugin init python` or `sx plugin init node`.
+sx writes a small project to a new folder in the current directory, and the same files are in `examples/plugins/` in the repository.
+The Python example is a [uv](https://docs.astral.sh/uv/) project.
+The Node example is a TypeScript project that uses ES modules.
+Node 22.18 or later runs the TypeScript file as it is, so the plugin needs no build step.
+Each example offers `hosts` and `snippets`.
+It sends back every host that sx sent, adds one host named `example1`, and gives one snippet.
 
-- The Python and Node examples offer `hosts` and `snippets`.
-  They send back every host that sx sent, and add one host named `example1`, so the list keeps its hosts.
-  They also give one snippet.
-- The bash example offers `snippets` only.
-  A plugin that changes the host list must read the list that sx sends and send it back, and bash has no JSON parser.
-
-Add the plugin and turn it on:
+`init` prints the command that adds the plugin.
+It looks like this:
 
 ```sh
-sx plugin add example -- python3 ./example-plugin.py
+sx plugin add example -- uv run --directory ./example-plugin-python main.py
 sx plugin enable example
 ```
 
@@ -429,7 +428,7 @@ The user manages plugins with `sx plugin`:
 | `sx plugin status [name]` | Starts the plugin and shows what it offers and which capabilities are approved. It shows the number of snippets, profiles and environments, the size of the snippets, and if they are the approved ones. It also shows the first lines of its stderr. |
 | `sx plugin refresh` | Runs the chain of the plugins and saves what they changed. It also asks the plugins for their snippets, profiles and environments and says if the content is not the approved content. |
 | `sx plugin move <name> <first, last, up or down>` | Changes the place of the plugin in the chain. |
-| `sx plugin init <bash, python or node>` | Writes an example plugin to the current directory, and says how to add it. It never replaces a file. |
+| `sx plugin init <python or node>` | Writes an example plugin to a new folder in the current directory, and says how to add it. It never replaces a file. |
 | `sx plugin list` | Shows the saved plugins and if they are on, or if their content changed at the last refresh. |
 | `sx plugin disable <name>` | Turns the plugin off and forgets what the user approved. |
 | `sx plugin remove <name>` | Deletes the saved plugin. |

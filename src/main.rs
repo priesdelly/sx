@@ -46,7 +46,7 @@ Usage:
   sx plugin status [name]                                     start the plugin and show what it offers
   sx plugin refresh                                           ask the plugins for the host list now
   sx plugin move <name> <first|last|up|down>                  change the order in which the plugins run
-  sx plugin init <bash|python|node>                           write an example plugin to the current directory
+  sx plugin init <python|node>                                write an example plugin to the current directory
   sx completions <bash|zsh|fish|powershell|nushell>           print the completion script
   sx completions --install [bash|zsh|fish|powershell|nushell] [--yes]
                                                               set the completion up for your shell (asks first)
