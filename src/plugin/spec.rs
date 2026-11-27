@@ -20,6 +20,10 @@ pub struct PluginSpec {
     /// The hash of the content that the user approved, see [`super::trust::content_hash`].
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub approved_hash: String,
+    /// The name that the plugin gave in `hello` when the user approved it. A plugin that answers with
+    /// another name needs a new approval.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub approved_name: String,
     /// The time for one request, in milliseconds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timeout_ms: Option<u64>,

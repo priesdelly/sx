@@ -103,3 +103,93 @@ fn the_plugin_gets_a_short_environment_and_its_own_name() {
     assert!(plugin.child_env().iter().any(|(k, _)| k == "CARGO_MANIFEST_DIR"), "what the user lists is handed on");
     assert_eq!(plugin.exchange(&[], SECS).unwrap().hello.version, "leak");
 }
+
+/// A plugin that stays running, as the user approved. Each test gives it a name of its own, so the
+/// tests do not share a process.
+fn persistent(mode: &str, name: &str) -> StdioTransport {
+    let mut plugin = mock(mode);
+    plugin.name = name.into();
+    plugin.keep = true;
+    plugin
+}
+
+/// Which process answered and how many requests it has served, from the last reply to `snippets`.
+fn served(run: &super::Exchange) -> (String, u32) {
+    let Some(Reply::Snippets { snippets }) = run.replies.last() else { panic!("{:?}", run.replies) };
+    let (pid, n) = snippets[0].content.split_once(':').unwrap();
+    (pid.to_string(), n.parse().unwrap())
+}
+
+fn in_pool(name: &str) -> bool {
+    let prefix = format!("{name}\0");
+    super::pool().iter().any(|(k, _)| k.starts_with(&prefix))
+}
+
+#[test]
+fn a_plugin_that_stays_running_answers_the_next_run_with_the_same_process() {
+    let mut plugin = persistent("persistent", "stays");
+    let first = served(&plugin.exchange(&[Request::Snippets {}], SECS).unwrap());
+    let second = served(&plugin.exchange(&[Request::Snippets {}, Request::Snippets {}], SECS).unwrap());
+    assert_eq!(second.0, first.0, "one process");
+    assert_eq!((first.1, second.1), (1, 3));
+    super::stop("stays");
+    let third = served(&plugin.exchange(&[Request::Snippets {}], SECS).unwrap());
+    assert_ne!(third.0, first.0, "a new process after stop");
+    assert_eq!(third.1, 1);
+    super::stop("stays");
+    assert!(!in_pool("stays"));
+}
+
+#[test]
+fn a_plugin_is_not_kept_unless_the_user_approved_it() {
+    let mut plugin = persistent("persistent", "unapproved");
+    plugin.keep = false;
+    let first = served(&plugin.exchange(&[Request::Snippets {}], SECS).unwrap());
+    let second = served(&plugin.exchange(&[Request::Snippets {}], SECS).unwrap());
+    assert_ne!(first.0, second.0, "a new process for each run");
+    assert_eq!((first.1, second.1), (1, 1));
+    assert!(!in_pool("unapproved"));
+}
+
+#[test]
+fn a_plugin_that_does_not_ask_to_stay_is_not_kept() {
+    let mut plugin = mock("ok");
+    plugin.name = "shy".into();
+    plugin.keep = true;
+    plugin.exchange(&[], SECS).unwrap();
+    assert!(!in_pool("shy"));
+}
+
+#[test]
+fn a_process_that_ended_between_two_runs_is_started_again() {
+    let mut plugin = persistent("persistent_once", "dies");
+    let first = served(&plugin.exchange(&[Request::Snippets {}], SECS).unwrap());
+    let second = served(&plugin.exchange(&[Request::Snippets {}], SECS).unwrap());
+    assert_ne!(first.0, second.0, "the first process had ended");
+    assert_eq!(second.1, 1);
+    super::stop("dies");
+}
+
+#[test]
+fn a_request_that_times_out_ends_the_process() {
+    let mut plugin = persistent("persistent_hang", "hangs");
+    plugin.exchange(&[Request::Snippets {}], SECS).unwrap();
+    assert!(in_pool("hangs"));
+    let start = Instant::now();
+    assert_eq!(plugin.exchange(&[Request::Snippets {}], Duration::from_millis(300)).unwrap_err(), PluginError::Timeout);
+    assert!(start.elapsed() < Duration::from_secs(5));
+    assert!(!in_pool("hangs"), "the process is gone");
+}
+
+#[test]
+fn a_plugin_with_another_name_than_the_approved_one_is_refused() {
+    let mut plugin = mock("other_name");
+    plugin.expect_name = Some("mock".into());
+    let err = plugin.exchange(&[], SECS).unwrap_err();
+    assert_eq!(err, PluginError::Identity { expected: "mock".into(), got: "other".into() });
+    assert!(err.to_string().contains("sx plugin enable"));
+    let mut same = mock("ok");
+    same.expect_name = Some("mock".into());
+    assert!(same.exchange(&[], SECS).is_ok());
+    assert!(mock("other_name").exchange(&[], SECS).is_ok(), "a plugin with nothing approved yet is not checked");
+}

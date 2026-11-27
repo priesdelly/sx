@@ -1,17 +1,18 @@
 //! Runs a plugin as a child process and talks to it with one JSON line per message on stdin and stdout.
 //!
 //! A run is short and holds no state: start the command, say hello, send the requests one by one, and
-//! close stdin. The same [`Transport`] trait can have another implementation later (a socket, HTTP).
+//! close stdin. A plugin that offers `session.persistent`, and that the user approved to stay running,
+//! is kept instead, and the next run uses the same process.
 
 use std::fmt;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::PathBuf;
-use std::process::{ChildStdin, Command, Stdio};
+use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use super::proto::{self, ErrorCode, HelloReply, MAX_LINE, MAX_STDERR, PROTO_VERSION, PROTOCOLS, Reply, Request, TRANSPORT_STDIO};
+use super::proto::{self, CAP_PERSISTENT, ErrorCode, HelloReply, MAX_LINE, MAX_STDERR, PROTO_VERSION, PROTOCOLS, Reply, Request, TRANSPORT_STDIO};
 
 /// Why a run with a plugin failed.
 #[derive(Debug, Clone, PartialEq)]
@@ -31,6 +32,8 @@ pub enum PluginError {
     NoCommonVersion(u32),
     /// The plugin answered the handshake with an error.
     Plugin { code: ErrorCode, message: String },
+    /// The plugin answers with another name than the one that the user approved.
+    Identity { expected: String, got: String },
 }
 
 impl fmt::Display for PluginError {
@@ -44,6 +47,7 @@ impl fmt::Display for PluginError {
             PluginError::BadReply(e) => write!(f, "the plugin sent a reply that sx cannot read: {e}"),
             PluginError::NoCommonVersion(v) => write!(f, "the plugin speaks version {v} and sx speaks {PROTOCOLS:?}"),
             PluginError::Plugin { code, message } => write!(f, "the plugin refused: {} ({message})", code.as_str()),
+            PluginError::Identity { expected, got } => write!(f, "the plugin answers as {got}, and you approved {expected}: run sx plugin enable again"),
         }
     }
 }
@@ -83,6 +87,10 @@ pub struct StdioTransport {
     pub extra_env: Vec<(String, String)>,
     /// What the plugin wrote on stderr in the last run, up to [`MAX_STDERR`] bytes.
     pub stderr: String,
+    /// The user approved `session.persistent`, so a plugin that offers it stays running.
+    pub keep: bool,
+    /// The name that the user approved. A plugin that answers with another name is refused.
+    pub expect_name: Option<String>,
 }
 
 /// Variables the plugin gets from sx. A program needs `PATH`, and on Windows `SystemRoot`, to start.
@@ -90,7 +98,7 @@ const BASE_ENV: &[&str] = &["PATH", "HOME", "USERPROFILE", "SystemRoot", "TEMP",
 
 impl StdioTransport {
     pub fn new(name: &str, argv: Vec<String>) -> Self {
-        StdioTransport { name: name.to_string(), argv, home: None, pass_env: Vec::new(), extra_env: Vec::new(), stderr: String::new() }
+        StdioTransport { name: name.to_string(), argv, home: None, pass_env: Vec::new(), extra_env: Vec::new(), stderr: String::new(), keep: false, expect_name: None }
     }
 
     /// The whole environment of the plugin. The plugin never sees the rest of the environment of sx,
@@ -195,26 +203,160 @@ fn call(stdin: &mut ChildStdin, rx: &Receiver<Ev>, deadline: Instant, id: u64, r
     }
 }
 
-/// The handshake and then the requests.
-fn talk(stdin: &mut ChildStdin, rx: &Receiver<Ev>, deadline: Instant, requests: &[Request]) -> Result<Exchange, PluginError> {
-    let hello = Request::Hello {
-        sx_version: env!("CARGO_PKG_VERSION").to_string(),
-        protocols: PROTOCOLS.to_vec(),
-        transports: vec![TRANSPORT_STDIO.to_string()],
-    };
-    let hello = match call(stdin, rx, deadline, 1, &hello, true)? {
-        Reply::Hello(h) => h,
-        Reply::Error { code, message } => return Err(PluginError::Plugin { code, message }),
-        _ => return Err(PluginError::BadReply("the first reply is not hello".into())),
-    };
-    if !PROTOCOLS.contains(&hello.protocol) {
-        return Err(PluginError::NoCommonVersion(hello.protocol));
+/// A running plugin: the process and the pipes to it.
+struct Session {
+    child: Child,
+    stdin: ChildStdin,
+    rx: Receiver<Ev>,
+    /// The first bytes that the plugin wrote on stderr.
+    kept: Arc<Mutex<Vec<u8>>>,
+    /// Tells that the reader of stderr has ended.
+    drained: Receiver<()>,
+    hello: Option<HelloReply>,
+    /// The id of the next request.
+    next_id: u64,
+}
+
+impl Session {
+    fn start(argv: &[String], env: Vec<(String, String)>) -> Result<Session, PluginError> {
+        let (program, args) = argv.split_first().ok_or_else(|| PluginError::Spawn("the command is empty".into()))?;
+        let mut command = Command::new(program);
+        command.args(args).env_clear().envs(env).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            command.creation_flags(CREATE_NO_WINDOW);
+        }
+        let mut child = command.spawn().map_err(|e| PluginError::Spawn(format!("{program}: {e}")))?;
+        let (Some(stdin), Some(stdout), Some(stderr)) = (child.stdin.take(), child.stdout.take(), child.stderr.take()) else {
+            let _ = child.kill();
+            return Err(PluginError::Spawn("no pipes".into()));
+        };
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || read_lines(stdout, tx));
+        let kept = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&kept);
+        let (done, drained) = mpsc::channel();
+        std::thread::spawn(move || drain_stderr(stderr, sink, done));
+        Ok(Session { child, stdin, rx, kept, drained, hello: None, next_id: 2 })
     }
-    let mut replies = Vec::with_capacity(requests.len());
-    for (i, request) in requests.iter().enumerate() {
-        replies.push(call(stdin, rx, deadline, i as u64 + 2, request, false)?);
+
+    /// Says hello. `expect` is the name that the user approved: another name is an error.
+    fn handshake(&mut self, deadline: Instant, expect: Option<&str>) -> Result<(), PluginError> {
+        let hello = Request::Hello {
+            sx_version: env!("CARGO_PKG_VERSION").to_string(),
+            protocols: PROTOCOLS.to_vec(),
+            transports: vec![TRANSPORT_STDIO.to_string()],
+        };
+        let hello = match call(&mut self.stdin, &self.rx, deadline, 1, &hello, true)? {
+            Reply::Hello(h) => h,
+            Reply::Error { code, message } => return Err(PluginError::Plugin { code, message }),
+            _ => return Err(PluginError::BadReply("the first reply is not hello".into())),
+        };
+        if !PROTOCOLS.contains(&hello.protocol) {
+            return Err(PluginError::NoCommonVersion(hello.protocol));
+        }
+        if let Some(want) = expect.filter(|w| *w != hello.name) {
+            return Err(PluginError::Identity { expected: want.to_string(), got: hello.name });
+        }
+        self.hello = Some(hello);
+        Ok(())
     }
-    Ok(Exchange { hello, replies })
+
+    /// Sends each request and reads one reply for each.
+    fn ask(&mut self, deadline: Instant, requests: &[Request]) -> Result<Vec<Reply>, PluginError> {
+        let mut replies = Vec::with_capacity(requests.len());
+        for request in requests {
+            let id = self.next_id;
+            self.next_id += 1;
+            replies.push(call(&mut self.stdin, &self.rx, deadline, id, request, false)?);
+        }
+        Ok(replies)
+    }
+
+    fn stderr(&self) -> String {
+        String::from_utf8_lossy(&self.kept.lock().unwrap_or_else(|e| e.into_inner())).to_string()
+    }
+
+    /// Ends the process and gives what it wrote on stderr. Closing stdin tells a plugin that is done
+    /// reading that the run is over, and a plugin that did not fail gets a moment to stop on its own.
+    fn finish(mut self, graceful: bool) -> String {
+        drop(self.stdin);
+        if graceful {
+            let end = Instant::now() + Duration::from_millis(500);
+            while matches!(self.child.try_wait(), Ok(None)) && Instant::now() < end {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        // A program that the plugin started can keep stderr open, so the wait has an end.
+        let _ = self.drained.recv_timeout(Duration::from_millis(200));
+        String::from_utf8_lossy(&self.kept.lock().unwrap_or_else(|e| e.into_inner())).to_string()
+    }
+}
+
+/// The plugins that said they stay running, and that the user approved to do so. A plugin that is in
+/// use is out of the list, so two runs for one plugin at the same time start two processes.
+static POOL: Mutex<Vec<(String, Session)>> = Mutex::new(Vec::new());
+
+fn pool() -> std::sync::MutexGuard<'static, Vec<(String, Session)>> {
+    POOL.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn pool_take(key: &str) -> Option<Session> {
+    let mut pool = pool();
+    let at = pool.iter().position(|(k, _)| k == key)?;
+    Some(pool.remove(at).1)
+}
+
+fn pool_put(key: String, session: Session) {
+    let mut pool = pool();
+    if pool.iter().any(|(k, _)| *k == key) {
+        drop(pool);
+        session.finish(false);
+    } else {
+        pool.push((key, session));
+    }
+}
+
+/// Ends the processes of the plugins that stay running. Each one gets its stdin closed, then a moment
+/// to stop, then it is killed.
+pub fn stop_all() {
+    stop_where(|_| true);
+}
+
+/// Ends the process of one plugin, for example when the user turns it off.
+pub fn stop(name: &str) {
+    let prefix = format!("{name}\0");
+    stop_where(|key| key.starts_with(&prefix));
+}
+
+fn stop_where(matches: impl Fn(&str) -> bool) {
+    let mut gone = Vec::new();
+    {
+        let mut pool = pool();
+        let mut i = 0;
+        while i < pool.len() {
+            if matches(&pool[i].0) {
+                gone.push(pool.remove(i).1);
+            } else {
+                i += 1;
+            }
+        }
+    }
+    for session in gone {
+        session.finish(true);
+    }
+}
+
+impl StdioTransport {
+    /// The key of the process of this plugin in the pool.
+    fn key(&self) -> String {
+        let env: Vec<String> = self.extra_env.iter().map(|(k, v)| format!("{k}={v}")).collect();
+        format!("{}\0{}\0{}\0{}", self.name, self.expect_name.as_deref().unwrap_or(""), self.argv.join("\0"), env.join("\0"))
+    }
 }
 
 impl Transport for StdioTransport {
@@ -225,42 +367,45 @@ impl Transport for StdioTransport {
     fn exchange(&mut self, requests: &[Request], timeout: Duration) -> Result<Exchange, PluginError> {
         self.stderr.clear();
         let deadline = Instant::now() + timeout;
-        let (program, args) = self.argv.split_first().ok_or_else(|| PluginError::Spawn("the command is empty".into()))?;
-        let mut command = Command::new(program);
-        command.args(args).env_clear().envs(self.child_env()).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
-        #[cfg(windows)]
+        let key = self.key();
+        if self.keep
+            && let Some(mut session) = pool_take(&key)
         {
-            use std::os::windows::process::CommandExt;
-            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-            command.creation_flags(CREATE_NO_WINDOW);
-        }
-        let mut child = command.spawn().map_err(|e| PluginError::Spawn(format!("{program}: {e}")))?;
-        let (Some(mut stdin), Some(stdout), Some(stderr)) = (child.stdin.take(), child.stdout.take(), child.stderr.take()) else {
-            let _ = child.kill();
-            return Err(PluginError::Spawn("no pipes".into()));
-        };
-        let (tx, rx) = mpsc::channel();
-        std::thread::spawn(move || read_lines(stdout, tx));
-        let kept = Arc::new(Mutex::new(Vec::new()));
-        let sink = Arc::clone(&kept);
-        let (done, finished) = mpsc::channel();
-        std::thread::spawn(move || drain_stderr(stderr, sink, done));
-
-        let result = talk(&mut stdin, &rx, deadline, requests);
-        // Closing stdin tells a plugin that is done reading that the run is over.
-        drop(stdin);
-        if result.is_ok() {
-            let end = Instant::now() + Duration::from_millis(500);
-            while matches!(child.try_wait(), Ok(None)) && Instant::now() < end {
-                std::thread::sleep(Duration::from_millis(10));
+            match session.ask(deadline, requests) {
+                Ok(replies) => {
+                    self.stderr = session.stderr();
+                    let hello = session.hello.clone().expect("a session in the pool has said hello");
+                    pool_put(key, session);
+                    return Ok(Exchange { hello, replies });
+                }
+                // The process ended between two runs, so a new one starts.
+                Err(PluginError::Closed | PluginError::Io(_)) => {
+                    session.finish(false);
+                }
+                Err(e) => {
+                    self.stderr = session.finish(false);
+                    return Err(e);
+                }
             }
         }
-        let _ = child.kill();
-        let _ = child.wait();
-        // A program that the plugin started can keep stderr open, so the wait has an end.
-        let _ = finished.recv_timeout(Duration::from_millis(200));
-        self.stderr = String::from_utf8_lossy(&kept.lock().unwrap_or_else(|e| e.into_inner())).to_string();
-        result
+        let mut session = Session::start(&self.argv, self.child_env())?;
+        let result = session.handshake(deadline, self.expect_name.as_deref()).and_then(|()| session.ask(deadline, requests));
+        match result {
+            Ok(replies) => {
+                let hello = session.hello.clone().expect("the handshake sets hello");
+                if self.keep && hello.caps.iter().any(|c| c == CAP_PERSISTENT) {
+                    self.stderr = session.stderr();
+                    pool_put(key, session);
+                } else {
+                    self.stderr = session.finish(true);
+                }
+                Ok(Exchange { hello, replies })
+            }
+            Err(e) => {
+                self.stderr = session.finish(false);
+                Err(e)
+            }
+        }
     }
 }
 

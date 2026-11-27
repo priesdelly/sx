@@ -20,8 +20,11 @@ pub const MAX_LINE: usize = 4 * 1024 * 1024;
 /// How much of what a plugin writes on stderr sx keeps for the status view.
 pub const MAX_STDERR: usize = 64 * 1024;
 
+/// A plugin that offers this stays running: sx keeps the process and sends the later requests to it.
+pub const CAP_PERSISTENT: &str = "session.persistent";
+
 /// The capabilities that this sx can use. A plugin may offer others, and sx ignores them.
-pub const KNOWN_CAPS: &[&str] = &["hosts", "snippets", "profiles", "envs", "hook.before_connect", "hook.after_disconnect"];
+pub const KNOWN_CAPS: &[&str] = &["hosts", "snippets", "profiles", "envs", "hook.before_connect", "hook.after_disconnect", CAP_PERSISTENT];
 
 /// The only transport that exists today.
 pub const TRANSPORT_STDIO: &str = "stdio";

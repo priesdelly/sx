@@ -43,6 +43,19 @@ pub fn transport_for(name: &str, spec: &PluginSpec, home: &std::path::Path) -> t
     let mut t = transport::StdioTransport::new(name, spec.command.clone());
     t.home = Some(home.to_path_buf());
     t.pass_env = spec.pass_env.clone();
+    if spec.enabled {
+        t.keep = spec.caps.iter().any(|c| c == proto::CAP_PERSISTENT);
+        t.expect_name = Some(spec.approved_name.clone()).filter(|n| !n.is_empty());
+    }
+    t
+}
+
+/// The transport for the review that the user answers. It never keeps the process, and it takes any
+/// name, because the user is about to approve what the plugin is now.
+pub fn review_transport(name: &str, spec: &PluginSpec, home: &std::path::Path) -> transport::StdioTransport {
+    let mut t = transport_for(name, spec, home);
+    t.keep = false;
+    t.expect_name = None;
     t
 }
 

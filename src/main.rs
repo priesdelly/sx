@@ -66,6 +66,13 @@ fn version_line() -> String {
 }
 
 fn main() -> ExitCode {
+    let code = run_sx();
+    // A plugin that stays running is told to stop when sx ends.
+    plugin::transport::stop_all();
+    code
+}
+
+fn run_sx() -> ExitCode {
     let mut args: Vec<String> = env::args().skip(1).collect();
     let mut dry_run = false;
 

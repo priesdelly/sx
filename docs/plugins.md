@@ -19,6 +19,7 @@ It grows with each thing a plugin can do.
 - [Providing profiles](#providing-profiles)
 - [Providing environments](#providing-environments)
 - [Connection hooks](#connection-hooks)
+- [Staying running](#staying-running)
 - [Versions and other transports](#versions-and-other-transports)
 - [Advice for authors](#advice-for-authors)
 
@@ -47,7 +48,7 @@ sx sends `hello` first, then the requests, and each answer is one line with the 
 
 A plugin is a command.
 sx starts it, sends it requests, reads its replies, and stops it.
-One run is short and keeps no state.
+One run is short and keeps no state, unless the plugin asks to stay running (see [Staying running](#staying-running)).
 
 Each message is one line of JSON, ended by a newline.
 sx writes requests on the plugin's stdin and reads replies from its stdout.
@@ -409,6 +410,9 @@ A plugin name has 1 to 32 characters: `a-z`, `0-9`, `-` and `_`. It does not sta
 
 sx uses only the capabilities that the plugin offers in `hello` and the user approved.
 If a plugin offers a new capability later, sx ignores it until the user approves it.
+sx also keeps the `name` that the plugin gave in `hello` when the user approved it.
+A plugin that answers with another name is not used until the user runs `sx plugin enable` again.
+A plugin that the user approved before sx kept the name has no saved name, and sx saves one at the next approval.
 
 The content that goes to a server has a hash.
 That content is the snippets, the profiles and the environments.
@@ -574,7 +578,7 @@ To take part in a connection, offer `hook.before_connect`, `hook.after_disconnec
 The user must approve them when they enable the plugin.
 sx says what each one lets the plugin do.
 
-A plugin gets one hook request for each connection, in a new run of the plugin.
+A plugin gets one hook request for each connection, in a new run of the plugin, or in the process that already runs (see [Staying running](#staying-running)).
 sx asks the plugins that offer `hook.before_connect` one after the other, in the order that `sx plugin list` shows.
 The first one that answers `block` ends the run: sx does not start ssh, and it does not ask the plugins after it.
 The `ssh_args` of the plugins that allowed add up.
@@ -606,6 +610,47 @@ A hook sees the target host only: the name, the host name, the user, the port, t
 The user is the one that was typed (`user@host`), or the one saved for the host, or the one in `~/.ssh/config`.
 It never sees the other hosts, the ssh arguments of the user, the rc that sx sends, or the history.
 
+## Staying running
+
+A new process for each run costs the start-up time of the plugin.
+A plugin that is slow to start can ask to stay running.
+It offers the capability `session.persistent` in `caps`:
+
+```json
+{
+  "v": 1,
+  "id": 1,
+  "type": "hello",
+  "protocol": 1,
+  "name": "inventory",
+  "version": "1.2.0",
+  "caps": ["hosts", "session.persistent"],
+  "transports": ["stdio"]
+}
+```
+
+The user approves it as any other capability, and sx says that the plugin keeps running.
+Without the approval, sx ignores the capability and ends the process after each run.
+
+When the plugin stays running:
+
+- sx starts the process once, says `hello`, and keeps the process.
+  A later run sends only its requests, and no `hello`.
+- The `id` of a request counts up in the same process.
+  A reply must have the `id` of its request, so do not expect the numbers to start at a fixed value.
+- The plugin reads requests until stdin closes, and then it exits.
+  sx closes stdin when sx ends or when the user turns the plugin off.
+  It kills a process that does not exit soon after.
+- A request that gets no answer in its time ends the process, and the next request starts a new one.
+  The same happens when the process ends between two requests.
+  The plugin can be started again at any time, so it must keep nothing in memory that has to last.
+- If two runs need the plugin at the same moment, for example a refresh and a hook, sx starts a second process for one of them.
+  It keeps only one process for the plugin.
+
+The process lives as long as sx runs.
+In the TUI, one process serves the whole session.
+For `sx <host>`, the hook before ssh and the hook after it use the same process, and it ends when sx ends.
+
 ## Versions and other transports
 
 The message format has a version, and `v` is `1` today.
@@ -634,6 +679,11 @@ The messages do not depend on it, so a plugin that speaks over another transport
 - **Answer fast.**
   The default time for a request is 5 seconds, and `before_connect` has 10 seconds.
   A plugin that needs a network call should keep its own cache, and answer from the cache when the call is slow.
+- **Start fast, or stay running.**
+  A hook starts the plugin for every connection.
+  A plugin in a language that is slow to start should offer `session.persistent`, or leave the hooks out.
+- **Stop when stdin closes.**
+  A plugin that stays running must exit when it reads the end of stdin, so no process is left behind.
 - **Answer every request type, and refuse what you do not know** with an `error` whose `code` is `unsupported`.
   Offer only the capabilities that you use: the user must approve each one.
 - **Send back the hosts you got.**

@@ -521,6 +521,8 @@ A plugin is off until you turn it on.
 `enable` asks you first, and `--yes` skips the question.
 sx uses only what you approved.
 If a plugin offers more later, sx ignores it until you enable the plugin again.
+sx also remembers the name that the plugin gave when you approved it.
+A plugin that answers with another name is not used until you enable it again.
 sx runs the command without a shell.
 The plugin gets a short environment, and the names in `pass_env` of its `[plugins.<name>]` table in `config.toml`.
 A plugin that fails never stops a connection.
@@ -635,6 +637,17 @@ A hook runs for `sx <host>` and for a connection from the TUI.
 A hook that fails, or does not answer in time, never stops the connection.
 sx shows a warning and goes on.
 Only an answer that refuses the connection stops it.
+
+### A plugin that keeps running
+
+By default sx starts a plugin for each run and ends it afterwards.
+A plugin that is slow to start can ask to stay running instead.
+When you enable the plugin, sx says that it keeps running, and you approve that with the rest.
+sx then starts the process once and sends it the later requests.
+In the TUI, one process serves the whole session.
+For `sx <host>`, the hook before ssh and the hook after it use the same process.
+sx ends the process when it ends or when you turn the plugin off.
+It also ends the process when a request gets no answer in time, and starts a new one for the next request.
 
 ## Terminal integration
 

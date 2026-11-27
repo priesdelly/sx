@@ -138,19 +138,19 @@ impl App {
         }
     }
 
-    /// The transport to a plugin. A test can run the mock plugin instead of a command.
-    fn plugin_transport(&self, name: &str, spec: &PluginSpec) -> Box<dyn crate::plugin::transport::Transport> {
+    /// The transport for the review of a plugin: it never keeps the process, and it takes any name.
+    fn review_transport(&self, name: &str, spec: &PluginSpec) -> Box<dyn crate::plugin::transport::Transport> {
         #[cfg(test)]
         if let Some(mode) = &self.plug_mock {
             return Box::new(crate::plugin::tests::mock(mode));
         }
-        Box::new(crate::plugin::transport_for(name, spec, &self.dir))
+        Box::new(crate::plugin::review_transport(name, spec, &self.dir))
     }
 
     /// Starts the plugin once and asks what it may do. The plugin is on after the user says yes.
     fn start_enable(&mut self, name: &str) {
         let Some(spec) = self.cfg.plugins.get(name).cloned() else { return };
-        let mut transport = self.plugin_transport(name, &spec);
+        let mut transport = self.review_transport(name, &spec);
         match cmd::review(&self.cfg, name, transport.as_mut()) {
             Ok(r) if r.grant.is_empty() => self.fail(format!("{name} offers nothing that this sx can use")),
             Ok(review) => {

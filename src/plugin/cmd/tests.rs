@@ -33,7 +33,7 @@ fn add_saves_a_plugin_that_is_off() {
     let cfg = with_plugin();
     let spec = &cfg.plugins["inv"];
     assert_eq!(spec.command, ["ssh", "box", "inv"]);
-    assert!(!spec.enabled && spec.caps.is_empty() && spec.approved_hash.is_empty());
+    assert!(!spec.enabled && spec.caps.is_empty() && spec.approved_hash.is_empty() && spec.approved_name.is_empty());
 }
 
 #[test]
@@ -90,7 +90,7 @@ fn disable_forgets_the_approval_so_enabling_asks_again() {
     approve(&mut cfg, &r).unwrap();
     disable(&mut cfg, "inv").unwrap();
     let spec = &cfg.plugins["inv"];
-    assert!(!spec.enabled && spec.caps.is_empty() && spec.approved_hash.is_empty());
+    assert!(!spec.enabled && spec.caps.is_empty() && spec.approved_hash.is_empty() && spec.approved_name.is_empty());
     assert!(disable(&mut cfg, "none").is_err());
 }
 
@@ -166,4 +166,31 @@ fn remove_takes_the_plugin_out_of_the_order() {
     let text = toml::to_string(&cfg).unwrap();
     assert!(text.contains("plugin_order"), "{text}");
     assert_eq!(toml::from_str::<Config>(&text).unwrap(), cfg);
+}
+
+#[test]
+fn approve_remembers_the_name_the_plugin_gave() {
+    let mut cfg = with_plugin();
+    let r = review(&cfg, "inv", &mut answers(&["hosts"])).unwrap();
+    assert_eq!(r.answers_as, "inv");
+    approve(&mut cfg, &r).unwrap();
+    assert_eq!(cfg.plugins["inv"].approved_name, "inv");
+}
+
+#[test]
+fn a_plugin_that_stays_running_says_so_in_the_review_and_is_kept_only_when_approved() {
+    let mut cfg = with_plugin();
+    let r = review(&cfg, "inv", &mut answers(&["hosts", "session.persistent"])).unwrap();
+    assert!(show(&r).contains("session.persistent: keep running"), "{}", show(&r));
+    let dir = std::path::Path::new("home");
+    let before = crate::plugin::transport_for("inv", &cfg.plugins["inv"], dir);
+    assert!(!before.keep && before.expect_name.is_none(), "an off plugin is not kept and not checked");
+    approve(&mut cfg, &r).unwrap();
+    let kept = crate::plugin::transport_for("inv", &cfg.plugins["inv"], dir);
+    assert!(kept.keep);
+    assert_eq!(kept.expect_name.as_deref(), Some("inv"));
+    let again = crate::plugin::review_transport("inv", &cfg.plugins["inv"], dir);
+    assert!(!again.keep && again.expect_name.is_none(), "the review takes any name and starts a short run");
+    cfg.plugins.get_mut("inv").unwrap().caps = vec!["hosts".into()];
+    assert!(!crate::plugin::transport_for("inv", &cfg.plugins["inv"], dir).keep, "not approved, not kept");
 }

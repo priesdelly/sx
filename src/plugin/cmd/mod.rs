@@ -17,7 +17,7 @@ use super::proto::KNOWN_CAPS;
 use super::spec::{PluginSpec, check_command, check_name};
 use super::transport::Transport;
 use super::trust::{self, Approval};
-use super::transport_for;
+use super::{review_transport, transport_for};
 
 pub const USAGE: &str = "usage: sx plugin list | add <name> -- <command> [args] | remove <name> | enable <name> [--yes] | disable <name> | status [name] | refresh | move <name> <first|last|up|down> | init <bash|python|node>";
 
@@ -34,6 +34,7 @@ pub fn add(cfg: &mut Config, name: &str, command: Vec<String>) -> Result<(), Str
 }
 
 pub fn remove(cfg: &mut Config, name: &str) -> Result<(), String> {
+    super::transport::stop(name);
     cfg.plugin_order.retain(|n| n != name);
     cfg.plugins.remove(name).map(|_| ()).ok_or_else(|| format!("no plugin named {name}"))
 }
@@ -79,9 +80,11 @@ pub fn move_plugin(cfg: &mut Config, name: &str, to: Place) -> Result<(), String
 /// Turns the plugin off. What the user approved is dropped, so turning it on again asks again.
 pub fn disable(cfg: &mut Config, name: &str) -> Result<(), String> {
     let spec = cfg.plugins.get_mut(name).ok_or_else(|| format!("no plugin named {name}"))?;
+    super::transport::stop(name);
     spec.enabled = false;
     spec.caps.clear();
     spec.approved_hash.clear();
+    spec.approved_name.clear();
     Ok(())
 }
 
@@ -92,6 +95,8 @@ pub struct Review {
     pub command: Vec<String>,
     /// What the plugin calls itself, and its version.
     pub title: String,
+    /// The name that the plugin gave in `hello`.
+    pub answers_as: String,
     /// The capabilities that the user approves by saying yes.
     pub grant: Vec<String>,
     /// Capabilities that the plugin offers and this sx does not have.
@@ -107,7 +112,7 @@ pub fn review(cfg: &Config, name: &str, transport: &mut dyn Transport) -> Result
     let (grant, ignored): (Vec<String>, Vec<String>) = run.hello.caps.iter().cloned().partition(|c| KNOWN_CAPS.contains(&c.as_str()));
     let title = if run.hello.version.is_empty() { run.hello.name.clone() } else { format!("{} {}", run.hello.name, run.hello.version) };
     let content = content::fetch(spec, transport, &grant)?;
-    Ok(Review { name: name.to_string(), command: spec.command.clone(), title, grant, ignored, content })
+    Ok(Review { name: name.to_string(), command: spec.command.clone(), title, answers_as: run.hello.name.clone(), grant, ignored, content })
 }
 
 /// What a capability lets a plugin do, for the question that the user answers.
@@ -119,6 +124,7 @@ fn describe(cap: &str) -> &'static str {
         "profiles" => "add the profiles below, which choose a prompt and snippets for the hosts that use them, read-only",
         "hook.before_connect" => "run before every connection, see the host you connect to, refuse the connection, and add some ssh options (none that run a program)",
         "hook.after_disconnect" => "be told when a connection ends: the host, the exit code and how long it took",
+        "session.persistent" => "keep running while sx runs, so it starts once and answers all the later requests",
         _ => "",
     }
 }
@@ -170,6 +176,7 @@ pub fn approve(cfg: &mut Config, r: &Review) -> Result<(), String> {
     spec.enabled = true;
     spec.caps = r.grant.clone();
     spec.approved_hash = content::hash(&r.content);
+    spec.approved_name = r.answers_as.clone();
     Ok(())
 }
 
@@ -364,7 +371,7 @@ pub fn run(args: &[String]) -> ExitCode {
         }
         ["enable", name, flags @ ..] if flags.iter().all(|f| *f == "--yes") => {
             let Some(spec) = cfg.plugins.get(*name) else { return fail(format!("no plugin named {name}")) };
-            let mut transport = transport_for(name, spec, &dir);
+            let mut transport = review_transport(name, spec, &dir);
             let r = match review(&cfg, name, &mut transport) {
                 Ok(r) => r,
                 Err(e) => return fail(with_stderr(vec![e], &transport.stderr).join("\n")),

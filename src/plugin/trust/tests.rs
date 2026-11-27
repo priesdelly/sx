@@ -76,6 +76,7 @@ fn plugins_are_saved_in_the_config_and_old_files_still_load() {
             enabled: true,
             caps: vec!["hosts".into()],
             approved_hash: "sha256:abc".into(),
+            approved_name: "inventory".into(),
             timeout_ms: Some(2000),
             pass_env: vec!["TOKEN".into()],
         },

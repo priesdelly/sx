@@ -19,7 +19,13 @@ fn mock_child() {
         let _ = out.flush();
     }
     fn hello(id: u64, protocol: u64, name: &str, version: &str) {
-        reply(id, json!({"type": "hello", "protocol": protocol, "name": name, "version": version, "caps": ["hosts", "snippets", "profiles", "envs", "hook.before_connect", "hook.after_disconnect"], "transports": ["stdio"]}));
+        let mode = std::env::var("SX_MOCK_PLUGIN").unwrap_or_default();
+        let mut caps = vec!["hosts", "snippets", "profiles", "envs", "hook.before_connect", "hook.after_disconnect"];
+        if mode.starts_with("persistent") {
+            caps.push("session.persistent");
+        }
+        let name = if mode == "other_name" { "other" } else { name };
+        reply(id, json!({"type": "hello", "protocol": protocol, "name": name, "version": version, "caps": caps, "transports": ["stdio"]}));
     }
 
     let Ok(mode) = std::env::var("SX_MOCK_PLUGIN") else { return };
@@ -30,6 +36,7 @@ fn mock_child() {
         "noisy_stdout" => println!("a banner that is not JSON"),
         _ => {}
     }
+    let mut served = 0;
     for line in std::io::stdin().lock().lines().map_while(Result::ok) {
         let Ok(msg) = serde_json::from_str::<Value>(&line) else { continue };
         let id = msg["id"].as_u64().unwrap_or(0);
@@ -102,6 +109,17 @@ fn mock_child() {
                     _ => json!([{"name": "ops", "snippets": ["aliases", "basics.vim"], "prompt": "fino", "themes": ["night.prompt"], "title": false}]),
                 };
                 reply(id, json!({"type": "profiles", "profiles": list}));
+            }
+            ("snippets", "persistent" | "persistent_once" | "persistent_hang") => {
+                // The content tells which process answered and how many requests it has served.
+                served += 1;
+                if mode == "persistent_hang" && served > 1 {
+                    std::thread::sleep(Duration::from_secs(30));
+                }
+                reply(id, json!({"type": "snippets", "snippets": [{"name": "pid", "content": format!("{}:{served}", std::process::id())}]}));
+                if mode == "persistent_once" {
+                    std::process::exit(0);
+                }
             }
             ("snippets", "snippets_error") => reply(id, json!({"type": "error", "code": "internal", "message": "no snippets"})),
             ("snippets", mode) => {
