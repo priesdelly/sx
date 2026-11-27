@@ -351,6 +351,7 @@ impl App {
                 port: None,
                 source: Source::KnownHosts,
                 plugin_args: Vec::new(),
+                info: Default::default(),
             });
         }
     }

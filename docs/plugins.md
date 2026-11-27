@@ -100,8 +100,8 @@ Only `alias` is required. The fields of a host are:
 |---|---|
 | `alias` | The name that ssh gets. sx uses it to tell the hosts apart. |
 | `hostname`, `user`, `port` | Passed to ssh. |
-| `tags` | Words that the user can search for. |
-| `meta` | Text fields that sx shows next to the host. |
+| `tags` | Words about the host, such as a role or a region. |
+| `meta` | Facts about the host, as text: a map from a key to a value. |
 | `source` | Where the host came from: `config`, `known_hosts` or the name of a plugin. sx sets it in what it sends. sx ignores it in what comes back. |
 
 The answer can have `"stop":true` next to `hosts`.
@@ -293,7 +293,16 @@ sx leaves out an item when:
 - the `hostname` or the `user` is not a safe word in the same way (a `hostname` may also have `[` and `]`),
 - the `port` is `0`.
 
-`tags` and `meta` are accepted, and sx does not use them yet.
+`tags` and `meta` follow the same rule as the other fields.
+A list of tags that is not empty replaces the tags of the host, and a map that is not empty replaces its meta.
+A host that the plugin sends with no tags keeps the tags it has.
+sx sends the tags and the meta to the next plugin, with the rest of the host.
+They never go to ssh, and sx adds no column for them: a plugin cannot change the layout of the Hosts page.
+
+sx makes them short and plain.
+It removes control characters and spaces at the ends, drops an empty tag, an empty key and a tag that comes twice, and cuts what is too long.
+The limits are 20 tags of 32 characters, and 20 meta entries with a key of 32 characters and a value of 200 characters.
+sx drops what is more than a limit, and the host stays.
 
 ### The saved list
 

@@ -22,6 +22,15 @@ impl Source {
     }
 }
 
+/// What a plugin tells about a host, to search for it and to read about it. Nothing here goes to ssh.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct HostInfo {
+    /// Words about the host, such as a role or a region. The host search matches them.
+    pub tags: Vec<String>,
+    /// Facts about the host, such as an instance id. The Hosts page shows them for the selected host.
+    pub meta: std::collections::BTreeMap<String, String>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HostEntry {
     pub alias: String,
@@ -32,11 +41,12 @@ pub struct HostEntry {
     /// ssh arguments that a plugin sets for the host. ssh does not know the alias of a plugin host,
     /// so these name the real one. They are empty for a host from `~/.ssh/config`.
     pub plugin_args: Vec<String>,
+    pub info: HostInfo,
 }
 
 impl HostEntry {
     fn new(alias: &str, source: Source) -> Self {
-        HostEntry { alias: alias.to_string(), hostname: None, user: None, port: None, source, plugin_args: Vec::new() }
+        HostEntry { alias: alias.to_string(), hostname: None, user: None, port: None, source, plugin_args: Vec::new(), info: HostInfo::default() }
     }
 
     /// `user@hostname:port`, only the parts that are known.

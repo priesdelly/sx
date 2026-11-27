@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use super::{
-    CAP, Delta, MAX_HOSTS, active, apply, diff, fetch, forget, interpret, load_delta, load_with_plugins, refresh_with, run_chain_with, save_delta, to_item, valid,
+    CAP, Delta, MAX_HOSTS, MAX_TAG, MAX_TAGS, MAX_VALUE, active, apply, clean_info, diff, fetch, forget, interpret, load_delta, load_with_plugins, refresh_with, run_chain_with, save_delta, to_item, valid,
 };
 use crate::plugin::proto::{ErrorCode, HelloReply, HostItem, Reply, Request};
 use crate::plugin::spec::PluginSpec;
@@ -52,7 +52,7 @@ fn item(alias: &str) -> HostItem {
 }
 
 fn entry(alias: &str, hostname: &str) -> HostEntry {
-    HostEntry { alias: alias.into(), hostname: Some(hostname.into()), user: Some("me".into()), port: None, source: Source::Config, plugin_args: vec![] }
+    HostEntry { alias: alias.into(), hostname: Some(hostname.into()), user: Some("me".into()), port: None, source: Source::Config, plugin_args: vec![], info: Default::default() }
 }
 
 fn aliases(list: &[HostEntry]) -> Vec<&str> {
@@ -376,4 +376,78 @@ fn a_real_plugin_process_can_add_change_remove_and_stop() {
         let (_, r) = run(mode);
         assert!(!r.all_ok(), "{mode}");
     }
+}
+
+fn tagged(alias: &str, tags: &[&str], meta: &[(&str, &str)]) -> HostItem {
+    HostItem {
+        tags: tags.iter().map(|t| t.to_string()).collect(),
+        meta: meta.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(),
+        ..item(alias)
+    }
+}
+
+#[test]
+fn tags_and_meta_are_made_short_and_plain() {
+    let mut i = tagged("a", &["  web ", "we\x1bb", "web", "", "x"], &[("reg\x07ion", "eu\x1b[31m"), ("", "no key"), ("id", &"v".repeat(500))]);
+    i.tags.extend((0..40).map(|n| format!("t{n}")));
+    clean_info(&mut i);
+    assert_eq!(&i.tags[..3], ["web", "x", "t0"], "the same word once, and no control character");
+    assert!(i.tags.len() == MAX_TAGS);
+    assert_eq!(i.meta["region"], "eu[31m");
+    assert_eq!(i.meta["id"].len(), MAX_VALUE);
+    assert!(!i.meta.contains_key(""));
+    let mut long = tagged("b", &[&"t".repeat(100)], &[]);
+    clean_info(&mut long);
+    assert_eq!(long.tags[0].len(), MAX_TAG);
+}
+
+#[test]
+fn a_plugin_can_tag_a_host_and_the_next_plugin_sees_the_tags() {
+    let first = script(|mut h| {
+        h[0].tags = vec!["web".into(), "eu".into()];
+        h[0].meta.insert("id".into(), "i-42".into());
+        h.push(tagged("web1", &["new"], &[("region", "eu")]));
+        (h, false)
+    });
+    let second = script(|h| {
+        assert_eq!(h[0].tags, ["web", "eu"]);
+        assert_eq!(h[0].meta["id"], "i-42");
+        (h, false)
+    });
+    let (delta, r) = chain(vec![("one", first), ("two", second)], &base());
+    assert!(r.all_ok());
+    assert_eq!(delta.changed.len(), 1);
+    assert_eq!(delta.changed[0].alias, "alpha");
+    assert!(delta.changed[0].hostname.is_none(), "only what changed");
+    let list = apply(base(), &delta);
+    assert_eq!(list[0].info.tags, ["web", "eu"]);
+    assert_eq!(list[0].info.meta["id"], "i-42");
+    assert!(list[0].plugin_args.is_empty(), "tags are not ssh arguments");
+    let new = list.iter().find(|h| h.alias == "web1").unwrap();
+    assert_eq!((new.info.tags.as_slice(), new.info.meta["region"].as_str()), (["new".to_string()].as_slice(), "eu"));
+}
+
+#[test]
+fn a_plugin_that_leaves_out_the_tags_keeps_them() {
+    let mut start = base();
+    start[0].info.tags = vec!["keep".into()];
+    let bare = script(|h| (h.into_iter().map(|x| HostItem { alias: x.alias, ..HostItem::default() }).collect(), false));
+    let (delta, _) = chain(vec![("bare", bare)], &start);
+    assert!(delta.is_empty(), "{delta:?}");
+}
+
+#[test]
+fn the_saved_file_keeps_tags_and_cleans_a_file_that_was_edited() {
+    let tmp = tempfile::tempdir().unwrap();
+    let p = script(|mut h| {
+        h.push(tagged("web1", &["prod"], &[("region", "eu")]));
+        (h, false)
+    });
+    let (delta, _) = chain(vec![("inv", p)], &base());
+    save_delta(tmp.path(), &delta).unwrap();
+    assert_eq!(load_delta(tmp.path()).added[0].item.tags, ["prod"]);
+    let text = r#"{"added":[{"plugin":"inv","alias":"x","tags":["a\u001bb"],"meta":{"k":"v\u0007"}}]}"#;
+    std::fs::write(tmp.path().join("plugins/hosts.json"), text).unwrap();
+    let got = load_delta(tmp.path());
+    assert_eq!((got.added[0].item.tags[0].as_str(), got.added[0].item.meta["k"].as_str()), ("ab", "v"));
 }

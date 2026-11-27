@@ -12,6 +12,7 @@ fn host(alias: &str, hostname: &str) -> HostEntry {
         port: None,
         source: Source::Config,
         plugin_args: Vec::new(),
+        info: Default::default(),
     }
 }
 
@@ -2677,7 +2678,7 @@ fn the_footer_shows_tab_on_every_page_and_esc_goes_back_one_pane_in_profiles() {
 #[test]
 fn likely_jump_hosts_come_first_in_the_picker() {
     let (_t, mut a) = app();
-    let entry = |alias: &str| HostEntry { alias: alias.into(), hostname: None, user: None, port: None, source: a.hosts[0].source.clone(), plugin_args: Vec::new() };
+    let entry = |alias: &str| HostEntry { alias: alias.into(), hostname: None, user: None, port: None, source: a.hosts[0].source.clone(), plugin_args: Vec::new(), info: Default::default() };
     a.hosts = vec![entry("db1"), entry("app"), entry("edge-bastion"), entry("hub"), entry("web")];
     // `hub` is not named like a jump host, but another host already goes through it.
     a.cfg.hosts.entry("web".into()).or_default().options.insert("via".into(), config::ConnOptions { jump: "me@hub:22".into(), ..Default::default() });
@@ -3147,6 +3148,7 @@ fn plugin_host(alias: &str) -> HostEntry {
         port: Some("2222".into()),
         source: Source::Plugin("inv".into()),
         plugin_args: ["-o", "HostName=10.0.0.9", "-l", "deploy", "-p", "2222"].map(String::from).to_vec(),
+        info: Default::default(),
     }
 }
 

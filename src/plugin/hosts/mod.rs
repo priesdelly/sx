@@ -45,6 +45,40 @@ pub fn valid(item: &HostItem) -> bool {
         && item.port.is_none_or(|p| p > 0)
 }
 
+/// The most tags of one host, and the longest tag, key and value. The Hosts page shows them, so they
+/// stay short.
+pub const MAX_TAGS: usize = 20;
+pub const MAX_TAG: usize = 32;
+pub const MAX_META: usize = 20;
+pub const MAX_KEY: usize = 32;
+pub const MAX_VALUE: usize = 200;
+
+/// Text that is safe to show in the terminal: no control character, no space at the ends, and not
+/// longer than `max` characters.
+fn clean_text(s: &str, max: usize) -> String {
+    s.chars().filter(|c| !c.is_control()).take(max).collect::<String>().trim().to_string()
+}
+
+/// Makes the tags and the meta of an item short and plain. An empty tag or key is dropped, and so is a
+/// tag that comes twice. What is more than the limit is dropped.
+pub fn clean_info(item: &mut HostItem) {
+    let mut tags: Vec<String> = Vec::new();
+    for t in item.tags.iter().map(|t| clean_text(t, MAX_TAG)) {
+        if !t.is_empty() && !tags.contains(&t) {
+            tags.push(t);
+        }
+    }
+    tags.truncate(MAX_TAGS);
+    item.tags = tags;
+    let meta = std::mem::take(&mut item.meta);
+    for (k, v) in meta {
+        let (k, v) = (clean_text(&k, MAX_KEY), clean_text(&v, MAX_VALUE));
+        if !k.is_empty() && item.meta.len() < MAX_META {
+            item.meta.entry(k).or_insert(v);
+        }
+    }
+}
+
 /// What sx sends to a plugin for one host.
 pub fn to_item(e: &HostEntry) -> HostItem {
     HostItem {
@@ -52,8 +86,9 @@ pub fn to_item(e: &HostEntry) -> HostItem {
         hostname: e.hostname.clone(),
         user: e.user.clone(),
         port: e.port.as_deref().and_then(|p| p.parse().ok()),
+        tags: e.info.tags.clone(),
+        meta: e.info.meta.clone(),
         source: Some(e.source.label().to_string()),
-        ..HostItem::default()
     }
 }
 
@@ -84,7 +119,8 @@ pub fn fetch(spec: &PluginSpec, transport: &mut dyn Transport, input: &[HostItem
             }
             let total = hosts.len();
             let mut seen = HashSet::new();
-            let hosts: Vec<HostItem> = hosts.into_iter().filter(|h| valid(h) && seen.insert(h.alias.clone())).collect();
+            let mut hosts: Vec<HostItem> = hosts.into_iter().filter(|h| valid(h) && seen.insert(h.alias.clone())).collect();
+            hosts.iter_mut().for_each(clean_info);
             Ok(Fetched { dropped: total - hosts.len(), hosts, stop })
         }
         Some(Reply::Error { code, message }) => Err(format!("the plugin refused: {} ({message})", code.as_str())),
@@ -113,11 +149,18 @@ pub fn interpret(current: &[HostEntry], items: &[HostItem], plugin: &str) -> Vec
                     port: None,
                     source: Source::Plugin(plugin.to_string()),
                     plugin_args: Vec::new(),
+                    info: Default::default(),
                 },
             };
             e.hostname = item.hostname.clone().or(e.hostname);
             e.user = item.user.clone().or(e.user);
             e.port = item.port.map(|p| p.to_string()).or(e.port);
+            if !item.tags.is_empty() {
+                e.info.tags.clone_from(&item.tags);
+            }
+            if !item.meta.is_empty() {
+                e.info.meta.clone_from(&item.meta);
+            }
             e
         })
         .collect()
@@ -175,7 +218,13 @@ pub fn diff(base: &[HostEntry], made: &[HostEntry]) -> Delta {
                 if e.port != b.port {
                     c.port = e.port.as_deref().and_then(|p| p.parse().ok());
                 }
-                if c.hostname.is_some() || c.user.is_some() || c.port.is_some() {
+                if e.info.tags != b.info.tags {
+                    c.tags.clone_from(&e.info.tags);
+                }
+                if e.info.meta != b.info.meta {
+                    c.meta.clone_from(&e.info.meta);
+                }
+                if c.hostname.is_some() || c.user.is_some() || c.port.is_some() || !c.tags.is_empty() || !c.meta.is_empty() {
                     delta.changed.push(c);
                 }
             }
@@ -218,6 +267,12 @@ pub fn apply(mut list: Vec<HostEntry>, delta: &Delta) -> Vec<HostEntry> {
             h.user = c.user.clone().or(h.user.take());
             h.port = c.port.map(|p| p.to_string()).or(h.port.take());
             h.plugin_args = ssh_args(c);
+            if !c.tags.is_empty() {
+                h.info.tags.clone_from(&c.tags);
+            }
+            if !c.meta.is_empty() {
+                h.info.meta.clone_from(&c.meta);
+            }
         }
     }
     for a in &delta.added {
@@ -229,6 +284,7 @@ pub fn apply(mut list: Vec<HostEntry>, delta: &Delta) -> Vec<HostEntry> {
                 port: a.item.port.map(|p| p.to_string()),
                 source: Source::Plugin(a.plugin.clone()),
                 plugin_args: ssh_args(&a.item),
+                info: crate::ssh_config::HostInfo { tags: a.item.tags.clone(), meta: a.item.meta.clone() },
             });
         }
     }
@@ -321,6 +377,8 @@ pub fn load_delta(dir: &Path) -> Delta {
     d.added.retain(|a| valid(&a.item));
     d.added.truncate(MAX_HOSTS);
     d.changed.retain(valid);
+    d.added.iter_mut().for_each(|a| clean_info(&mut a.item));
+    d.changed.iter_mut().for_each(clean_info);
     d.removed.truncate(MAX_HOSTS);
     d
 }
