@@ -322,7 +322,7 @@ impl App {
             let alias = self.hosts[i].alias.clone();
             match self.cfg.suggest_env(&alias).map(String::from).filter(|_| self.cfg.env_of(&alias).is_none()) {
                 Some(name) => self.cfg.set_env(&alias, Some(&name)),
-                None if self.cfg.envs.is_empty() => return self.fail("no environments yet: create one in the Envs tab"),
+                None if self.cfg.env_choices().len() < 2 => return self.fail("no environments yet: create one in the Envs tab"),
                 None => self.cfg.cycle_env(&alias, true),
             }
             self.save_cfg();

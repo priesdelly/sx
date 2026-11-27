@@ -20,7 +20,7 @@ fn mock_child() {
         let _ = out.flush();
     }
     fn hello(id: u64, protocol: u64, name: &str, version: &str) {
-        reply(id, json!({"type": "hello", "protocol": protocol, "name": name, "version": version, "caps": ["hosts", "snippets", "profiles"], "transports": ["stdio"]}));
+        reply(id, json!({"type": "hello", "protocol": protocol, "name": name, "version": version, "caps": ["hosts", "snippets", "profiles", "envs"], "transports": ["stdio"]}));
     }
 
     let Ok(mode) = std::env::var("SX_MOCK_PLUGIN") else { return };
@@ -71,6 +71,17 @@ fn mock_child() {
                     _ => list.push(json!({"alias": "web1", "hostname": "10.0.0.1", "user": "deploy", "port": 2222, "tags": ["prod"], "meta": {"region": "eu"}})),
                 }
                 reply(id, json!({"type": "hosts", "hosts": list, "stop": stop}));
+            }
+            ("envs", "envs_error") => reply(id, json!({"type": "error", "code": "internal", "message": "no envs"})),
+            ("envs", mode) => {
+                let list = match mode {
+                    "bad_env" => json!([{"name": "a b"}]),
+                    "env_twice" => json!([{"name": "prod"}, {"name": "prod"}]),
+                    "env_long" => json!([{"name": "prod", "guard": ["x".repeat(300)]}]),
+                    "env_changed" => json!([{"name": "prod", "color": "red", "patterns": ["web*"], "features": ["badge"], "guard": []}]),
+                    _ => json!([{"name": "prod", "label": "PROD", "color": "red", "patterns": ["web*"], "features": ["badge", "title", "confirm", "guard"], "guard": ["rm -r*"]}]),
+                };
+                reply(id, json!({"type": "envs", "envs": list}));
             }
             ("profiles", "profiles_error") => reply(id, json!({"type": "error", "code": "internal", "message": "no profiles"})),
             ("profiles", mode) => {
@@ -162,7 +173,7 @@ fn the_handshake_and_a_request_work_with_a_real_process() {
     let input = HostItem { alias: "alpha".into(), ..HostItem::default() };
     let run = plugin.exchange(&[Request::Hosts { hosts: vec![input] }], SECS).unwrap();
     assert_eq!(run.hello.name, "mock");
-    assert_eq!(run.hello.caps, ["hosts", "snippets", "profiles"]);
+    assert_eq!(run.hello.caps, ["hosts", "snippets", "profiles", "envs"]);
     let [Reply::Hosts { hosts, stop }] = run.replies.as_slice() else { panic!("{:?}", run.replies) };
     assert!(!stop);
     assert_eq!(hosts.len(), 2, "the list that was sent, and one more");

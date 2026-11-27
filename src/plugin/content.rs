@@ -1,6 +1,6 @@
 //! The content that plugins give and the user approved.
 //!
-//! That is snippets and profiles. They are read-only, and they go to the server like those of the
+//! That is snippets, profiles and environments. They are read-only, and they go to the server like those of the
 //! user. Their names are `<plugin>/<name>`, so they never clash with the names of the user. sx keeps
 //! the approved content in `plugins/content.json` in the config directory. It never writes it to
 //! `snippets/` or to `config.toml`.
@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use super::proto::{ProfileItem, Reply, Request, SnippetItem};
+use super::proto::{EnvItem, ProfileItem, Reply, Request, SnippetItem};
 use super::spec::{PluginSpec, check_name};
 use super::transport::Transport;
 use super::trust::{self, Item};
@@ -22,15 +22,20 @@ use crate::config::{Config, write_atomic};
 
 pub const CAP: &str = "snippets";
 pub const PROFILES_CAP: &str = "profiles";
+pub const ENVS_CAP: &str = "envs";
 
 /// Whether any of the capabilities gives content.
 pub fn gives_content(caps: &[String]) -> bool {
-    caps.iter().any(|c| c == CAP || c == PROFILES_CAP)
+    caps.iter().any(|c| c == CAP || c == PROFILES_CAP || c == ENVS_CAP)
 }
 
 /// The most profiles that one plugin may have, and the most names in one of them.
 pub const MAX_PROFILES: usize = 100;
 pub const MAX_NAMES: usize = 200;
+
+/// The most environments that one plugin may have, and the longest pattern, label or color.
+pub const MAX_ENVS: usize = 100;
+pub const MAX_TEXT: usize = 200;
 
 /// The most snippets that one plugin may have.
 pub const MAX_SNIPPETS: usize = 500;
@@ -46,11 +51,13 @@ pub struct Content {
     pub snippets: Vec<SnippetItem>,
     #[serde(default)]
     pub profiles: Vec<ProfileItem>,
+    #[serde(default)]
+    pub envs: Vec<EnvItem>,
 }
 
 impl Content {
     pub fn is_empty(&self) -> bool {
-        self.snippets.is_empty() && self.profiles.is_empty()
+        self.snippets.is_empty() && self.profiles.is_empty() && self.envs.is_empty()
     }
 }
 
@@ -75,6 +82,8 @@ pub fn hash(content: &Content) -> String {
     let profiles: Vec<String> = content.profiles.iter().map(|p| serde_json::to_string(p).expect("a profile is always JSON")).collect();
     let mut all: Vec<Item<'_>> = content.snippets.iter().map(|s| Item { kind: "snippet", name: &s.name, content: &s.content }).collect();
     all.extend(content.profiles.iter().zip(&profiles).map(|(p, json)| Item { kind: "profile", name: &p.name, content: json }));
+    let envs: Vec<String> = content.envs.iter().map(|e| serde_json::to_string(e).expect("an environment is always JSON")).collect();
+    all.extend(content.envs.iter().zip(&envs).map(|(e, json)| Item { kind: "env", name: &e.name, content: json }));
     trust::content_hash(&all)
 }
 
@@ -88,7 +97,51 @@ pub fn size(items: &[SnippetItem]) -> usize {
 pub fn fetch(spec: &PluginSpec, transport: &mut dyn Transport, caps: &[String]) -> Result<Content, String> {
     let snippets = if caps.iter().any(|c| c == CAP) { fetch_snippets(spec, transport)? } else { Vec::new() };
     let profiles = if caps.iter().any(|c| c == PROFILES_CAP) { fetch_profiles(spec, transport)? } else { Vec::new() };
-    Ok(Content { snippets, profiles })
+    let envs = if caps.iter().any(|c| c == ENVS_CAP) { fetch_envs(spec, transport)? } else { Vec::new() };
+    Ok(Content { snippets, profiles, envs })
+}
+
+/// Every name must be valid and appear once, and the lists and the texts must be short.
+fn fetch_envs(spec: &PluginSpec, transport: &mut dyn Transport) -> Result<Vec<EnvItem>, String> {
+    let run = transport.exchange(&[Request::Envs {}], spec.timeout()).map_err(|e| e.to_string())?;
+    if !run.hello.caps.iter().any(|c| c == ENVS_CAP) {
+        return Err("the plugin does not offer envs".into());
+    }
+    let items = match run.replies.into_iter().next() {
+        Some(Reply::Envs { envs }) => envs,
+        Some(Reply::Error { code, message }) => return Err(format!("the plugin refused: {} ({message})", code.as_str())),
+        _ => return Err("the plugin did not answer the envs request".into()),
+    };
+    if items.len() > MAX_ENVS {
+        return Err(format!("the plugin gave {} environments, the most is {MAX_ENVS}", items.len()));
+    }
+    let mut seen = HashSet::new();
+    for e in &items {
+        if !crate::config::is_valid_name(&e.name) {
+            return Err(format!("the plugin gave an environment with the name {:?}: use letters, digits, - _ . only", e.name));
+        }
+        if !seen.insert(e.name.as_str()) {
+            return Err(format!("the plugin gave the environment {} twice", e.name));
+        }
+        let lists = [&e.patterns, &e.features, &e.guard];
+        let texts = lists.iter().flat_map(|l| l.iter()).chain([&e.label, &e.color]);
+        if lists.iter().any(|l| l.len() > MAX_NAMES) || texts.into_iter().any(|t| t.len() > MAX_TEXT) {
+            return Err(format!("the environment {} has too many entries or a text that is too long", e.name));
+        }
+    }
+    Ok(items)
+}
+
+/// The environments of the plugins as environments of sx, named `<plugin>/<name>`.
+pub fn envs(dir: &Path) -> BTreeMap<String, crate::config::Env> {
+    let mut out = BTreeMap::new();
+    for (plugin, entry) in load(dir) {
+        for e in entry.content.envs {
+            let env = crate::config::Env { label: e.label, color: e.color, patterns: e.patterns, features: e.features, guard: e.guard };
+            out.insert(format!("{plugin}/{}", e.name), env);
+        }
+    }
+    out
 }
 
 /// A name that a profile uses for a snippet or a theme: a name of the user, or `<plugin>/<name>`.
@@ -189,6 +242,7 @@ pub fn load(dir: &Path) -> Cache {
     cache.retain(|plugin, _| check_name(plugin).is_ok());
     for entry in cache.values_mut() {
         entry.content.snippets.retain(|s| crate::config::is_valid_name(&s.name));
+        entry.content.envs.retain(|e| crate::config::is_valid_name(&e.name));
         entry.content.profiles.retain(|p| {
             crate::config::is_valid_name(&p.name) && p.snippets.iter().chain(&p.themes).chain(&p.prompt).all(|n| valid_ref(n))
         });
@@ -237,6 +291,7 @@ pub fn read(dir: &Path, name: &str) -> Option<String> {
 pub struct Found {
     pub count: usize,
     pub profiles: usize,
+    pub envs: usize,
     pub bytes: usize,
     /// The text is not the text that the user approved.
     pub changed: bool,
@@ -259,7 +314,7 @@ pub fn refresh_with(cfg: &Config, dir: &Path, make: &mut dyn FnMut(&str, &Plugin
             if let Some(entry) = cache.get_mut(name) {
                 entry.changed = changed;
             }
-            Found { count: content.snippets.len(), profiles: content.profiles.len(), bytes: size(&content.snippets), changed }
+            Found { count: content.snippets.len(), profiles: content.profiles.len(), envs: content.envs.len(), bytes: size(&content.snippets), changed }
         });
         out.push((name.to_string(), result));
     }

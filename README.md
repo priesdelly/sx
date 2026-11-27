@@ -527,6 +527,21 @@ A prompt name of another kind is a built-in theme.
 `sx plugin refresh` and `sx plugin status` check the profiles together with the snippets.
 A plugin can have 100 profiles, and a profile can have 200 snippet names.
 
+### Environments from a plugin
+
+A plugin can give environments.
+An environment of a plugin has the same settings as one of your own: a badge, a title, a question before you connect, and guarded commands.
+sx shows each environment when you enable the plugin, with the commands it guards, and you approve them.
+
+An environment of a plugin is named `<plugin>/<name>`, and it is read-only.
+Tag a host with it with `Ctrl-T` on the Hosts page, as you tag a host with any environment.
+sx also suggests it for a host whose name matches one of its patterns.
+sx does not write it to `config.toml`.
+If the plugin is disabled or removed, a host tagged with its environment has no environment.
+
+`sx plugin refresh` and `sx plugin status` check the environments together with the snippets and the profiles.
+A plugin can have 100 environments, and an environment can have 200 patterns, features or guarded commands.
+
 ### Hosts from a plugin
 
 A plugin can change the host list.

@@ -1,6 +1,6 @@
 use super::cmd::{approve, review, show, status};
 use super::proto::SnippetItem;
-use super::content::{CAP, Content, PROFILES_CAP, Entry, MAX_BYTES, fetch, forget, hash, load, names, read, refresh_with, size, store};
+use super::content::{CAP, Content, ENVS_CAP, PROFILES_CAP, Entry, MAX_BYTES, fetch, forget, hash, load, names, read, refresh_with, size, store};
 use super::spec::PluginSpec;
 use super::tests::mock;
 use crate::config::{self, Config};
@@ -90,7 +90,7 @@ fn a_refresh_that_gives_the_approved_text_changes_nothing() {
     let out = refresh_with(&cfg, tmp.path(), &mut |_, _| Box::new(mock("ok")));
     let found = out[0].1.as_ref().unwrap();
     assert_eq!((found.count, found.changed), (2, false));
-    assert_eq!(load(tmp.path())["inv"], Entry { content: fetch(&spec(), &mut mock("ok"), &[CAP.into(), PROFILES_CAP.into()]).unwrap(), changed: false });
+    assert_eq!(load(tmp.path())["inv"], Entry { content: fetch(&spec(), &mut mock("ok"), &all_caps()).unwrap(), changed: false });
 }
 
 #[test]
@@ -127,7 +127,7 @@ fn the_review_lists_the_snippets_and_approving_stores_their_hash() {
     assert!(text.contains("inv/aliases") && text.contains("inv/basics.vim") && text.contains("read-only"), "{text}");
     approve(&mut cfg, &r).unwrap();
     assert_eq!(cfg.plugins["inv"].approved_hash, hash(&r.content));
-    assert_eq!(cfg.plugins["inv"].caps, ["hosts", "snippets", "profiles"]);
+    assert_eq!(cfg.plugins["inv"].caps, ["hosts", "snippets", "profiles", "envs"]);
 }
 
 #[test]
@@ -256,4 +256,74 @@ fn the_review_lists_the_profiles() {
     cfg.plugins.insert("inv".into(), PluginSpec { command: vec!["x".into()], ..PluginSpec::default() });
     let text = show(&review(&cfg, "inv", &mut mock("ok")).unwrap());
     assert!(text.contains("inv/ops") && text.contains("prompt: fino") && text.contains("2 snippets"), "{text}");
+}
+
+fn all_caps() -> Vec<String> {
+    vec![CAP.into(), PROFILES_CAP.into(), ENVS_CAP.into()]
+}
+
+#[test]
+fn a_plugin_gives_its_environments() {
+    let got = fetch(&spec(), &mut mock("ok"), &all_caps()).unwrap().envs;
+    assert_eq!(got.len(), 1);
+    assert_eq!((got[0].name.as_str(), got[0].color.as_str(), got[0].guard.as_slice()), ("prod", "red", ["rm -r*".to_string()].as_slice()));
+    assert!(fetch(&spec(), &mut mock("ok"), &both()).unwrap().envs.is_empty(), "only what is approved is asked");
+}
+
+#[test]
+fn an_environment_with_a_bad_name_a_repeat_or_a_long_text_is_refused() {
+    assert!(fetch(&spec(), &mut mock("bad_env"), &all_caps()).unwrap_err().contains("a b"));
+    assert!(fetch(&spec(), &mut mock("env_twice"), &all_caps()).unwrap_err().contains("twice"));
+    assert!(fetch(&spec(), &mut mock("env_long"), &all_caps()).unwrap_err().contains("too long"));
+    assert!(fetch(&spec(), &mut mock("envs_error"), &all_caps()).unwrap_err().contains("no envs"));
+}
+
+#[test]
+fn the_hash_follows_the_environments() {
+    let a = fetch(&spec(), &mut mock("ok"), &all_caps()).unwrap();
+    let b = fetch(&spec(), &mut mock("env_changed"), &all_caps()).unwrap();
+    assert_ne!(hash(&a), hash(&Content { envs: b.envs, ..a.clone() }));
+    assert_ne!(hash(&a), hash(&Content { envs: vec![], ..a }));
+}
+
+#[test]
+fn an_environment_of_a_plugin_tags_a_host_asks_to_confirm_and_is_never_saved() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut cfg, _) = config::ensure_initialized(tmp.path()).unwrap();
+    cfg.plugins = approved(tmp.path(), "ok").plugins;
+    cfg.save(tmp.path()).unwrap();
+    let mut cfg = Config::load(tmp.path()).unwrap();
+    assert!(cfg.env("inv/prod").is_some() && !cfg.envs.contains_key("inv/prod"));
+    assert!(!std::fs::read_to_string(tmp.path().join("config.toml")).unwrap().contains("inv/prod"));
+    assert!(cfg.env_choices().contains(&Some("inv/prod".to_string())));
+    assert_eq!(cfg.suggest_env("web1"), Some("inv/prod"));
+    assert_eq!(cfg.suggest_env("db1"), None);
+    cfg.set_env("web1", Some("inv/prod"));
+    assert_eq!(cfg.env_of("web1").map(|(n, _)| n), Some("inv/prod"));
+    assert_eq!(cfg.confirm_label("web1").as_deref(), Some("PROD"));
+    let rc = config::build_rc_for_host(tmp.path(), &cfg, "default", "web1", false);
+    assert!(rc.contains("__sx_env_label='PROD'") && rc.contains("__sx_guard_patterns=('rm -r*')"), "{rc}");
+    cfg.cycle_env("web1", true);
+    assert_eq!(cfg.env_of("web1"), None, "after the last choice the tag is gone");
+    forget(tmp.path(), "inv");
+    let mut cfg = Config::load(tmp.path()).unwrap();
+    cfg.set_env("web1", Some("inv/prod"));
+    assert!(cfg.env_of("web1").is_none() && cfg.confirm_label("web1").is_none(), "an environment that is gone does nothing");
+}
+
+#[test]
+fn a_refresh_marks_a_plugin_whose_environment_changed() {
+    let tmp = tempfile::tempdir().unwrap();
+    let cfg = approved(tmp.path(), "ok");
+    let out = refresh_with(&cfg, tmp.path(), &mut |_, _| Box::new(mock("env_changed")));
+    assert!(out[0].1.as_ref().unwrap().changed);
+    assert_eq!(super::content::envs(tmp.path())["inv/prod"].guard, ["rm -r*"], "the approved environment stays");
+}
+
+#[test]
+fn the_review_lists_the_environments_and_what_they_guard() {
+    let mut cfg = Config::default();
+    cfg.plugins.insert("inv".into(), PluginSpec { command: vec!["x".into()], ..PluginSpec::default() });
+    let text = show(&review(&cfg, "inv", &mut mock("ok")).unwrap());
+    assert!(text.contains("inv/prod") && text.contains("confirm") && text.contains("it asks before these commands: rm -r*"), "{text}");
 }

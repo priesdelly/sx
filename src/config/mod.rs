@@ -264,6 +264,10 @@ pub struct Config {
     /// here: `load` reads them from what the user approved.
     #[serde(skip)]
     pub plugin_profiles: BTreeMap<String, Profile>,
+    /// The environments that plugins give, named `<plugin>/<name>`. Like the profiles, they are
+    /// read-only and are not saved here.
+    #[serde(skip)]
+    pub plugin_envs: BTreeMap<String, Env>,
 }
 
 fn default_profile_name() -> String {
@@ -283,6 +287,7 @@ impl Default for Config {
             plugins: BTreeMap::new(),
             plugin_order: Vec::new(),
             plugin_profiles: BTreeMap::new(),
+            plugin_envs: BTreeMap::new(),
         }
     }
 }
@@ -331,6 +336,7 @@ impl Config {
             Err(e) => return Err(e),
         };
         cfg.plugin_profiles = crate::plugin::content::profiles(dir);
+        cfg.plugin_envs = crate::plugin::content::envs(dir);
         Ok(cfg)
     }
 

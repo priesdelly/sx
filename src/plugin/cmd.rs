@@ -114,6 +114,7 @@ fn describe(cap: &str) -> &'static str {
     match cap {
         "hosts" => "read your host list (names, host names, users, ports) and change it",
         "snippets" => "send the snippets below to your servers, as read-only snippets",
+        "envs" => "add the environments below. They set a badge, a title, a confirmation and guarded commands for the hosts that have them, read-only",
         "profiles" => "add the profiles below, which choose a prompt and snippets for the hosts that use them, read-only",
         _ => "",
     }
@@ -137,6 +138,15 @@ pub fn show(r: &Review) -> String {
         for p in &r.content.profiles {
             let prompt = p.prompt.as_deref().unwrap_or("the prompt of the server");
             out.push_str(&format!("  {}/{}  prompt: {prompt}, {} snippets\n", r.name, p.name, p.snippets.len()));
+        }
+    }
+    if !r.content.envs.is_empty() {
+        out.push_str("environments:\n");
+        for e in &r.content.envs {
+            out.push_str(&format!("  {}/{}  features: {}\n", r.name, e.name, e.features.join(", ")));
+            if !e.guard.is_empty() {
+                out.push_str(&format!("    it asks before these commands: {}\n", e.guard.join(", ")));
+            }
         }
     }
     if !r.content.snippets.is_empty() {
@@ -182,6 +192,9 @@ pub fn status(cfg: &Config, name: &str, transport: &mut dyn Transport) -> Result
             }
             if spec.caps.iter().any(|x| x == content::PROFILES_CAP) {
                 lines.push(format!("  profiles: {}", c.profiles.len()));
+            }
+            if spec.caps.iter().any(|x| x == content::ENVS_CAP) {
+                lines.push(format!("  environments: {}", c.envs.len()));
             }
         }
         Some(Err(e)) => lines.push(format!("  fails: snippets: {e}")),
@@ -315,7 +328,7 @@ pub fn run(args: &[String]) -> ExitCode {
                         snippets_ok = false;
                         log::warn(format!("{name}: the content is not what you approved, the approved content stays in use. Run: sx plugin enable {name}"));
                     }
-                    Ok(f) => println!("{name}: {} snippets, {} bytes, {} profiles", f.count, f.bytes, f.profiles),
+                    Ok(f) => println!("{name}: {} snippets, {} bytes, {} profiles, {} environments", f.count, f.bytes, f.profiles, f.envs),
                     Err(e) => {
                         snippets_ok = false;
                         log::error(format!("{name}: snippets: {e}"));

@@ -21,7 +21,7 @@ pub const MAX_LINE: usize = 4 * 1024 * 1024;
 pub const MAX_STDERR: usize = 64 * 1024;
 
 /// The capabilities that this sx can use. A plugin may offer others, and sx ignores them.
-pub const KNOWN_CAPS: &[&str] = &["hosts", "snippets", "profiles"];
+pub const KNOWN_CAPS: &[&str] = &["hosts", "snippets", "profiles", "envs"];
 
 /// The only transport that exists today.
 pub const TRANSPORT_STDIO: &str = "stdio";
@@ -48,6 +48,8 @@ pub enum Request {
     Snippets {},
     /// Asks for the profiles of the plugin.
     Profiles {},
+    /// Asks for the environments of the plugin.
+    Envs {},
 }
 
 /// What a plugin answers.
@@ -65,6 +67,8 @@ pub enum Reply {
     Snippets { snippets: Vec<SnippetItem> },
     /// The profiles of the plugin. sx keeps them read-only.
     Profiles { profiles: Vec<ProfileItem> },
+    /// The environments of the plugin. sx keeps them read-only.
+    Envs { envs: Vec<EnvItem> },
     Error { code: ErrorCode, message: String },
 }
 
@@ -113,6 +117,36 @@ pub struct ProfileItem {
 
 fn yes() -> bool {
     true
+}
+
+/// One environment from a plugin. The fields are those of an environment of the user.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct EnvItem {
+    pub name: String,
+    /// The text of the badge and the title. Empty means the name in capitals.
+    #[serde(default)]
+    pub label: String,
+    /// A color name, a number from 0 to 255, or `#rrggbb`.
+    #[serde(default = "white")]
+    pub color: String,
+    /// Host name patterns that suggest this environment. `*` is any text and `?` is one character.
+    #[serde(default)]
+    pub patterns: Vec<String>,
+    /// `badge` and `title` on the server, `confirm` before connecting, `guard` for the commands in
+    /// `guard`. It is `badge` and `title` when left out.
+    #[serde(default = "default_features")]
+    pub features: Vec<String>,
+    /// Command patterns that the `guard` feature asks about.
+    #[serde(default)]
+    pub guard: Vec<String>,
+}
+
+fn white() -> String {
+    "white".to_string()
+}
+
+fn default_features() -> Vec<String> {
+    vec!["badge".to_string(), "title".to_string()]
 }
 
 /// One host in the list that sx sends to a plugin and that the plugin sends back.
