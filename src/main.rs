@@ -256,6 +256,8 @@ pub enum SshOutcome {
     Exited(i32),
     /// Killed by Ctrl-C (SIGINT, or Windows STATUS_CONTROL_C_EXIT).
     Interrupted,
+    /// A plugin refused the connection, so ssh did not start.
+    Blocked,
 }
 
 impl SshOutcome {
@@ -264,6 +266,7 @@ impl SshOutcome {
         match self {
             SshOutcome::Exited(c) => c,
             SshOutcome::Interrupted => 130,
+            SshOutcome::Blocked => 1,
         }
     }
 }
@@ -290,12 +293,33 @@ fn outcome_of(status: std::process::ExitStatus) -> SshOutcome {
 /// `host` is what the user typed; the history is keyed by [`host_key`] so it lines up with the
 /// host list.
 pub fn run_and_record(args: &[String], host: &str) -> SshOutcome {
+    let hooked = connect_hooks(host);
+    let mut args = args.to_vec();
+    if let Some(h) = &hooked {
+        for line in &h.before.warnings {
+            log::warn(format!("plugin {line}"));
+        }
+        if let plugin::hooks::Verdict::Block { plugin, reason } = &h.before.verdict {
+            log::error(format!("the plugin {plugin} refused the connection to {host}: {reason}"));
+            return SshOutcome::Blocked;
+        }
+        if let Some(at) = host_index(&args) {
+            args.splice(at..at, h.before.ssh_args.iter().cloned());
+        }
+    }
+    let args = args.as_slice();
     let started = std::time::Instant::now();
     let when = config::now_secs();
     if is_injected(args) {
         log::set_title(&format!("[sx] {host}"));
     }
     let outcome = run_ssh(args);
+    if let Some(h) = &hooked {
+        let ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+        for line in plugin::hooks::after(&h.cfg, &h.dir, &h.target, outcome.code(), ms) {
+            log::warn(format!("plugin {line}"));
+        }
+    }
     if let Some(dir) = config::config_dir() {
         let key = config::Config::load(&dir).map_or_else(|_| host.to_string(), |c| host_key(&c, host));
         let entry = history::Entry {
@@ -307,6 +331,28 @@ pub fn run_and_record(args: &[String], host: &str) -> SshOutcome {
         let _ = history::append(&dir, &entry);
     }
     outcome
+}
+
+/// What the connection hooks of the plugins decided, with what the later call needs.
+struct Hooked {
+    cfg: config::Config,
+    dir: std::path::PathBuf,
+    target: plugin::hooks::Target,
+    before: plugin::hooks::Before,
+}
+
+/// Asks the plugins that have a `before_connect` hook, when there are any. Nothing is read when no
+/// plugin is on, so a connection with no plugins is as fast as before.
+fn connect_hooks(host: &str) -> Option<Hooked> {
+    let dir = config::config_dir()?;
+    let cfg = config::Config::load(&dir).ok()?;
+    let any = |cap| !plugin::hooks::active(&cfg, cap).is_empty();
+    if !any(plugin::hooks::BEFORE_CAP) && !any(plugin::hooks::AFTER_CAP) {
+        return None;
+    }
+    let target = plugin::hooks::target_for(&cfg, &dir, config::home_dir().as_deref(), host);
+    let before = plugin::hooks::before(&cfg, &dir, &target);
+    Some(Hooked { cfg, dir, target, before })
 }
 
 /// A Ctrl-C that `sx` saw itself is an abort, whatever exit status ssh reports for it.

@@ -123,13 +123,17 @@ pub(super) fn connect(term: &mut DefaultTerminal, app: &mut App, args: Vec<Strin
         log::error("ssh failed (exit 255). Press Enter to return.");
         let _ = io::stdin().read_line(&mut String::new());
     }
+    if outcome == SshOutcome::Blocked {
+        log::info("Press Enter to return.");
+        let _ = io::stdin().read_line(&mut String::new());
+    }
     *term = enter(app.mouse)?;
     log::set_title(TUI_TITLE);
     term.clear()?;
     match outcome {
         SshOutcome::Interrupted => app.say(format!("connection to {host} aborted")),
         SshOutcome::Exited(0 | 255) => app.status = None,
-        SshOutcome::Exited(_) => {}
+        SshOutcome::Exited(_) | SshOutcome::Blocked => {}
     }
     Ok(())
 }

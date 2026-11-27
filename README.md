@@ -579,6 +579,25 @@ A new plugin goes last.
 sx leaves out a host with a name that ssh could read as an option, or with a host name, user or port that is not valid.
 sx takes at most 10,000 hosts from one plugin.
 
+### Connection hooks
+
+A plugin can take part in a connection.
+sx tells it which host you connect to, before ssh starts, and again when ssh ends.
+The plugin sees the name, the host name, the user, the port, the environment and the source of that host.
+It does not see your ssh arguments.
+
+Before ssh starts, a plugin can refuse the connection, and it gives a reason that sx shows.
+It can also add ssh options for this connection.
+sx allows `-o` with an option that does not run a program, and `-J`, `-L`, `-R`, `-D`, `-i`, `-p` and `-l`.
+sx leaves out the rest and says so.
+It adds the options just before the host name, so the options that you type win.
+After ssh ends, a plugin gets the exit code and how long the session took.
+
+A hook runs for `sx <host>` and for a connection from the TUI.
+A hook that fails, or does not answer in time, never stops the connection.
+sx shows a warning and goes on.
+Only an answer that refuses the connection stops it.
+
 ## Terminal integration
 
 `sx` talks to your terminal in two ways: the window title and the prompt marks.

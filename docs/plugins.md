@@ -17,6 +17,7 @@ It grows with each thing a plugin can do.
 - [Providing snippets](#providing-snippets)
 - [Providing profiles](#providing-profiles)
 - [Providing environments](#providing-environments)
+- [Connection hooks](#connection-hooks)
 
 ## How sx talks to a plugin
 
@@ -177,6 +178,43 @@ The plugin answers with all of them:
 | `patterns` | Host name patterns that suggest this environment. `*` is any text and `?` is one character. |
 | `features` | `badge` and `title` show the label on the server. `confirm` asks before the user connects. `guard` asks before the commands in `guard` run. The default is `badge` and `title`. |
 | `guard` | Command patterns for the `guard` feature, matched against the whole command. |
+
+### before_connect
+
+sx sends this before it starts ssh, when the plugin offers `hook.before_connect`:
+
+```json
+{"v":1,"id":2,"type":"before_connect","host":"web1","hostname":"10.0.0.1","user":"deploy","port":22,"env":"live","source":"config"}
+```
+
+`host` is the name of the host.
+The other fields are there when sx knows them.
+`env` is the name of the environment of the host, and `source` is `config`, `known_hosts` or the name of a plugin.
+sx never sends the ssh arguments of the user.
+
+The plugin answers:
+
+```json
+{"v":1,"id":2,"type":"before_connect","action":"allow","ssh_args":["-o","ServerAliveInterval=30"]}
+```
+
+| Field | Meaning |
+|---|---|
+| `action` | `allow` or `block`. |
+| `reason` | With `block`: the text that sx shows to the user. sx removes control characters and keeps 200 characters. |
+| `ssh_args` | With `allow`: ssh arguments for this connection. |
+
+### after_disconnect
+
+sx sends this when ssh has ended, to a plugin that offers `hook.after_disconnect`:
+
+```json
+{"v":1,"id":2,"type":"after_disconnect","host":"web1","exit_code":0,"duration_ms":93000}
+```
+
+The plugin answers `{"v":1,"id":2,"type":"after_disconnect"}`.
+sx does not use the answer.
+`exit_code` is 130 when the user stopped the connection with Ctrl-C.
 
 ## Errors, limits and time
 
@@ -372,3 +410,41 @@ When the plugin is disabled or removed, a host that had one of its environments 
 
 The limits are 100 environments for one plugin, 200 entries in one list, and 200 characters in one text.
 sx refuses the whole answer when a name is not valid or appears twice, or when a limit is broken.
+
+## Connection hooks
+
+To take part in a connection, offer `hook.before_connect`, `hook.after_disconnect`, or both, in `caps`.
+The user must approve them when they enable the plugin.
+sx says what each one lets the plugin do.
+
+A plugin gets one hook request for each connection, in a new run of the plugin.
+sx asks the plugins that offer `hook.before_connect` one after the other, in the order that `sx plugin list` shows.
+The first one that answers `block` ends the run: sx does not start ssh, and it does not ask the plugins after it.
+The `ssh_args` of the plugins that allowed add up.
+
+A plugin that fails is not a `block`.
+This covers a crash, a timeout, bad JSON, an error reply and a reply of another type.
+sx shows a warning with the name of the plugin and goes on, so a broken plugin never keeps a user from a server.
+Answer `block` on purpose when you want to refuse.
+
+`before_connect` has 10 seconds, and `after_disconnect` has 3 seconds.
+The user waits for the first one, so keep it quick.
+
+### The ssh arguments of a hook
+
+sx accepts these, and refuses the whole list when one is not allowed:
+
+- `-o Key=Value` or `-oKey=Value` for any key except `ProxyCommand`, `LocalCommand`, `PermitLocalCommand`, `RemoteCommand`, `KnownHostsCommand`, `SetEnv`, `SendEnv` and `Include`.
+- `-J`, `-L`, `-R`, `-D`, `-i`, `-p` and `-l`, each with a value.
+
+The refused keys run a program on the machine of the user, or they belong to sx.
+Any other argument is refused, and so is a value with a control character.
+
+sx puts the arguments just before the host name.
+ssh keeps the first value of an option, so an option that the user typed wins.
+
+### What a hook sees
+
+A hook sees the target host only: the name, the host name, the user, the port, the environment and the source.
+The user is the one that was typed (`user@host`), or the one saved for the host, or the one in `~/.ssh/config`.
+It never sees the other hosts, the ssh arguments of the user, the rc that sx sends, or the history.
