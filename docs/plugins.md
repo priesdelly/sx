@@ -79,13 +79,29 @@ After the first reply, every line must be a message.
 sx always sends `hello` first.
 
 ```json
-{"v":1,"id":1,"type":"hello","sx_version":"0.6.0","protocols":[1],"transports":["stdio"]}
+{
+  "v": 1,
+  "id": 1,
+  "type": "hello",
+  "sx_version": "0.6.0",
+  "protocols": [1],
+  "transports": ["stdio"]
+}
 ```
 
 The plugin answers with the same `id`.
 
 ```json
-{"v":1,"id":1,"type":"hello","protocol":1,"name":"inventory","version":"1.2.0","caps":["hosts"],"transports":["stdio"]}
+{
+  "v": 1,
+  "id": 1,
+  "type": "hello",
+  "protocol": 1,
+  "name": "inventory",
+  "version": "1.2.0",
+  "caps": ["hosts"],
+  "transports": ["stdio"]
+}
 ```
 
 - `protocol` is the version that the plugin chose from `protocols`. If sx does not know it, the run stops.
@@ -105,19 +121,50 @@ A plugin must answer the request types it does not know with an `error` whose `c
 sx sends the host list as it is now:
 
 ```json
-{"v":1,"id":2,"type":"hosts","hosts":[
-  {"alias":"web1","hostname":"10.0.0.1","user":"deploy","port":2222,"source":"config"},
-  {"alias":"db1","source":"known_hosts"}
-]}
+{
+  "v": 1,
+  "id": 2,
+  "type": "hosts",
+  "hosts": [
+    {
+      "alias": "web1",
+      "hostname": "10.0.0.1",
+      "user": "deploy",
+      "port": 2222,
+      "source": "config"
+    },
+    {
+      "alias": "db1",
+      "source": "known_hosts"
+    }
+  ]
+}
 ```
 
 The plugin answers with the list it wants:
 
 ```json
-{"v":1,"id":2,"type":"hosts","hosts":[
-  {"alias":"web1","hostname":"10.0.0.1","user":"root","port":2222,"tags":["prod"],"meta":{"region":"eu"}},
-  {"alias":"cloud1","hostname":"10.1.2.3"}
-]}
+{
+  "v": 1,
+  "id": 2,
+  "type": "hosts",
+  "hosts": [
+    {
+      "alias": "web1",
+      "hostname": "10.0.0.1",
+      "user": "root",
+      "port": 2222,
+      "tags": ["prod"],
+      "meta": {
+        "region": "eu"
+      }
+    },
+    {
+      "alias": "cloud1",
+      "hostname": "10.1.2.3"
+    }
+  ]
+}
 ```
 
 Only `alias` is required. The fields of a host are:
@@ -138,16 +185,31 @@ sx then uses the list as the final one and does not ask the plugins after this o
 sx asks for the snippets:
 
 ```json
-{"v":1,"id":2,"type":"snippets"}
+{
+  "v": 1,
+  "id": 2,
+  "type": "snippets"
+}
 ```
 
 The plugin answers with all of them:
 
 ```json
-{"v":1,"id":2,"type":"snippets","snippets":[
-  {"name":"deploy-aliases","content":"alias deploy='make deploy'\n"},
-  {"name":"theme.vim","content":"set number\n"}
-]}
+{
+  "v": 1,
+  "id": 2,
+  "type": "snippets",
+  "snippets": [
+    {
+      "name": "deploy-aliases",
+      "content": "alias deploy='make deploy'\n"
+    },
+    {
+      "name": "theme.vim",
+      "content": "set number\n"
+    }
+  ]
+}
 ```
 
 | Field | Meaning |
@@ -160,15 +222,31 @@ The plugin answers with all of them:
 sx asks for the profiles:
 
 ```json
-{"v":1,"id":2,"type":"profiles"}
+{
+  "v": 1,
+  "id": 2,
+  "type": "profiles"
+}
 ```
 
 The plugin answers with all of them:
 
 ```json
-{"v":1,"id":2,"type":"profiles","profiles":[
-  {"name":"ops","snippets":["deploy-aliases","theme.vim"],"prompt":"night.prompt","themes":[],"title":true,"marks":true}
-]}
+{
+  "v": 1,
+  "id": 2,
+  "type": "profiles",
+  "profiles": [
+    {
+      "name": "ops",
+      "snippets": ["deploy-aliases", "theme.vim"],
+      "prompt": "night.prompt",
+      "themes": [],
+      "title": true,
+      "marks": true
+    }
+  ]
+}
 ```
 
 | Field | Meaning |
@@ -184,15 +262,31 @@ The plugin answers with all of them:
 sx asks for the environments:
 
 ```json
-{"v":1,"id":2,"type":"envs"}
+{
+  "v": 1,
+  "id": 2,
+  "type": "envs"
+}
 ```
 
 The plugin answers with all of them:
 
 ```json
-{"v":1,"id":2,"type":"envs","envs":[
-  {"name":"live","label":"LIVE","color":"red","patterns":["web*"],"features":["badge","title","confirm","guard"],"guard":["rm -r*"]}
-]}
+{
+  "v": 1,
+  "id": 2,
+  "type": "envs",
+  "envs": [
+    {
+      "name": "live",
+      "label": "LIVE",
+      "color": "red",
+      "patterns": ["web*"],
+      "features": ["badge", "title", "confirm", "guard"],
+      "guard": ["rm -r*"]
+    }
+  ]
+}
 ```
 
 | Field | Meaning |
@@ -209,7 +303,17 @@ The plugin answers with all of them:
 sx sends this before it starts ssh, when the plugin offers `hook.before_connect`:
 
 ```json
-{"v":1,"id":2,"type":"before_connect","host":"web1","hostname":"10.0.0.1","user":"deploy","port":22,"env":"live","source":"config"}
+{
+  "v": 1,
+  "id": 2,
+  "type": "before_connect",
+  "host": "web1",
+  "hostname": "10.0.0.1",
+  "user": "deploy",
+  "port": 22,
+  "env": "live",
+  "source": "config"
+}
 ```
 
 `host` is the name of the host.
@@ -220,7 +324,13 @@ sx never sends the ssh arguments of the user.
 The plugin answers:
 
 ```json
-{"v":1,"id":2,"type":"before_connect","action":"allow","ssh_args":["-o","ServerAliveInterval=30"]}
+{
+  "v": 1,
+  "id": 2,
+  "type": "before_connect",
+  "action": "allow",
+  "ssh_args": ["-o", "ServerAliveInterval=30"]
+}
 ```
 
 | Field | Meaning |
@@ -234,10 +344,26 @@ The plugin answers:
 sx sends this when ssh has ended, to a plugin that offers `hook.after_disconnect`:
 
 ```json
-{"v":1,"id":2,"type":"after_disconnect","host":"web1","exit_code":0,"duration_ms":93000}
+{
+  "v": 1,
+  "id": 2,
+  "type": "after_disconnect",
+  "host": "web1",
+  "exit_code": 0,
+  "duration_ms": 93000
+}
 ```
 
-The plugin answers `{"v":1,"id":2,"type":"after_disconnect"}`.
+The plugin answers:
+
+```json
+{
+  "v": 1,
+  "id": 2,
+  "type": "after_disconnect"
+}
+```
+
 sx does not use the answer.
 `exit_code` is 130 when the user stopped the connection with Ctrl-C.
 
@@ -246,7 +372,13 @@ sx does not use the answer.
 A plugin can answer any request with an error.
 
 ```json
-{"v":1,"id":2,"type":"error","code":"internal","message":"the inventory is down"}
+{
+  "v": 1,
+  "id": 2,
+  "type": "error",
+  "code": "internal",
+  "message": "the inventory is down"
+}
 ```
 
 `code` is one of `bad_request`, `unsupported`, `internal` and `denied`.
