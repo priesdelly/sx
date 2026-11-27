@@ -256,6 +256,10 @@ pub struct Config {
     /// Programs that give sx hosts, snippets and more, see `docs/plugins.md`.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub plugins: BTreeMap<String, PluginSpec>,
+    /// The order in which the plugins run. Each plugin gets the list that the one before it made.
+    /// A plugin that is not here runs after those that are, in alphabetical order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub plugin_order: Vec<String>,
 }
 
 fn default_profile_name() -> String {
@@ -273,6 +277,7 @@ impl Default for Config {
             envs: BTreeMap::new(),
             hosts: BTreeMap::new(),
             plugins: BTreeMap::new(),
+            plugin_order: Vec::new(),
         }
     }
 }

@@ -3175,7 +3175,8 @@ Host gamma
     app.plugin_rx = Some(rx);
     app.poll_plugins();
     assert!(app.plugin_rx.is_some(), "nothing has come yet");
-    tx.send(vec![("inv".to_string(), Err("the plugin did not answer in time".to_string()))]).unwrap();
+    let refreshed = crate::plugin::hosts::Refreshed { results: vec![("inv".to_string(), Err("the plugin did not answer in time".to_string()))], stopped_by: None };
+    tx.send(refreshed).unwrap();
     app.poll_plugins();
     assert!(app.plugin_rx.is_none());
     assert_eq!(app.hosts[app.selected_host().unwrap()].alias, "beta", "the selected host stays selected");

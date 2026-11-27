@@ -48,7 +48,8 @@ pub fn run() -> ExitCode {
         // The plugins answer when they can. The list from their last answer is already shown.
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            let _ = tx.send(crate::plugin::hosts::refresh_all(&cfg, &dir));
+            let base = config::home_dir().map(|h| crate::ssh_config::load_hosts(&h)).unwrap_or_default();
+            let _ = tx.send(crate::plugin::hosts::refresh(&cfg, &dir, &base));
         });
         app.plugin_rx = Some(rx);
     }

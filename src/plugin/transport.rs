@@ -61,6 +61,11 @@ pub trait Transport {
     /// Starts the plugin, says hello, sends each request and reads one reply for each. Everything
     /// has to finish within `timeout`.
     fn exchange(&mut self, requests: &[Request], timeout: Duration) -> Result<Exchange, PluginError>;
+
+    /// What the plugin wrote on stderr in the last run. A transport with no stderr gives nothing.
+    fn stderr(&self) -> &str {
+        ""
+    }
 }
 
 /// A plugin that is a command. `ssh box my-plugin` is a command too, so a plugin can run on another
@@ -213,6 +218,10 @@ fn talk(stdin: &mut ChildStdin, rx: &Receiver<Ev>, deadline: Instant, requests: 
 }
 
 impl Transport for StdioTransport {
+    fn stderr(&self) -> &str {
+        &self.stderr
+    }
+
     fn exchange(&mut self, requests: &[Request], timeout: Duration) -> Result<Exchange, PluginError> {
         self.stderr.clear();
         let deadline = Instant::now() + timeout;

@@ -51,13 +51,27 @@ fn mock_child() {
             }
             ("hello", _) => hello(id, 1, "mock", "0.1.0"),
             ("hosts", "hosts_error") => reply(id, json!({"type": "error", "code": "unsupported", "message": "no hosts"})),
-            ("hosts", _) => reply(
-                id,
-                json!({"type": "hosts", "hosts": [
-                    {"alias": "web1", "hostname": "10.0.0.1", "user": "deploy", "port": 2222, "tags": ["prod"], "meta": {"region": "eu"}},
-                    {"alias": "db1", "hidden": true, "patch": true}
-                ]}),
-            ),
+            ("hosts", mode) => {
+                // The plugin gets the list and answers with the list it wants.
+                let mut list: Vec<Value> = msg["hosts"].as_array().cloned().unwrap_or_default();
+                let mut stop = false;
+                match mode {
+                    "remove_all" => list.clear(),
+                    "change" => {
+                        for h in &mut list {
+                            if h["alias"] == "alpha" {
+                                h["hostname"] = json!("9.9.9.9");
+                            }
+                        }
+                    }
+                    "stop" => {
+                        list.push(json!({"alias": "stopper"}));
+                        stop = true;
+                    }
+                    _ => list.push(json!({"alias": "web1", "hostname": "10.0.0.1", "user": "deploy", "port": 2222, "tags": ["prod"], "meta": {"region": "eu"}})),
+                }
+                reply(id, json!({"type": "hosts", "hosts": list, "stop": stop}));
+            }
             _ => reply(id, json!({"type": "error", "code": "unsupported", "message": "unknown request"})),
         }
     }
@@ -77,8 +91,10 @@ const SECS: Duration = Duration::from_secs(10);
 
 #[test]
 fn a_request_is_one_line_with_the_version_and_the_id() {
-    let line = proto::encode(7, &Request::Hosts {});
-    assert_eq!(line, r#"{"v":1,"id":7,"type":"hosts"}"#);
+    let line = proto::encode(7, &Request::Hosts { hosts: vec![] });
+    assert_eq!(line, r#"{"v":1,"id":7,"type":"hosts","hosts":[]}"#);
+    let one = HostItem { alias: "web1".into(), source: Some("config".into()), ..HostItem::default() };
+    assert_eq!(proto::encode(8, &Request::Hosts { hosts: vec![one] }), r#"{"v":1,"id":8,"type":"hosts","hosts":[{"alias":"web1","source":"config"}]}"#);
     let hello = proto::encode(1, &Request::Hello { sx_version: "0.6.0".into(), protocols: vec![1], transports: vec!["stdio".into()] });
     assert_eq!(hello, r#"{"v":1,"id":1,"type":"hello","sx_version":"0.6.0","protocols":[1],"transports":["stdio"]}"#);
 }
@@ -105,26 +121,32 @@ fn a_reply_that_is_not_valid_is_an_error() {
     assert!(proto::decode(br#"{"v":1,"id":1,"type":"nonsense"}"#).is_err(), "an unknown type");
     assert!(proto::decode(br#"{"v":1,"type":"hosts","hosts":[]}"#).is_err(), "no id");
     assert!(proto::decode(br#"{"v":1,"id":1,"type":"hosts","hosts":[{"hostname":"x"}]}"#).is_err(), "a host needs an alias");
+    let plain = proto::decode(br#"{"v":1,"id":1,"type":"hosts","hosts":[]}"#).unwrap();
+    assert_eq!(plain.body, Reply::Hosts { hosts: vec![], stop: false }, "stop is false when it is missing");
+    let stop = proto::decode(br#"{"v":1,"id":1,"type":"hosts","hosts":[],"stop":true}"#).unwrap();
+    assert_eq!(stop.body, Reply::Hosts { hosts: vec![], stop: true });
 }
 
 #[test]
 fn a_host_item_keeps_only_the_fields_it_has() {
     let item = HostItem { alias: "web1".into(), port: Some(22), ..HostItem::default() };
     assert_eq!(serde_json::to_string(&item).unwrap(), r#"{"alias":"web1","port":22}"#);
-    let back: HostItem = serde_json::from_str(r#"{"alias":"db1","hidden":true,"patch":true}"#).unwrap();
-    assert!(back.hidden && back.patch && back.tags.is_empty() && back.hostname.is_none());
+    let back: HostItem = serde_json::from_str(r#"{"alias":"db1","future":1}"#).unwrap();
+    assert!(back.tags.is_empty() && back.hostname.is_none() && back.source.is_none());
 }
 
 #[test]
 fn the_handshake_and_a_request_work_with_a_real_process() {
     let mut plugin = mock("ok");
-    let run = plugin.exchange(&[Request::Hosts {}], SECS).unwrap();
+    let input = HostItem { alias: "alpha".into(), ..HostItem::default() };
+    let run = plugin.exchange(&[Request::Hosts { hosts: vec![input] }], SECS).unwrap();
     assert_eq!(run.hello.name, "mock");
     assert_eq!(run.hello.caps, ["hosts"]);
-    let [Reply::Hosts { hosts }] = run.replies.as_slice() else { panic!("{:?}", run.replies) };
-    assert_eq!(hosts.len(), 2);
-    assert_eq!((hosts[0].alias.as_str(), hosts[0].port, hosts[0].tags.as_slice()), ("web1", Some(2222), ["prod".to_string()].as_slice()));
-    assert!(hosts[1].hidden && hosts[1].patch);
+    let [Reply::Hosts { hosts, stop }] = run.replies.as_slice() else { panic!("{:?}", run.replies) };
+    assert!(!stop);
+    assert_eq!(hosts.len(), 2, "the list that was sent, and one more");
+    assert_eq!(hosts[0].alias, "alpha");
+    assert_eq!((hosts[1].alias.as_str(), hosts[1].port, hosts[1].tags.as_slice()), ("web1", Some(2222), ["prod".to_string()].as_slice()));
 }
 
 #[test]
@@ -136,7 +158,7 @@ fn a_run_with_no_request_is_only_the_handshake() {
 
 #[test]
 fn an_error_reply_to_a_request_is_returned_to_the_caller() {
-    let run = mock("hosts_error").exchange(&[Request::Hosts {}], SECS).unwrap();
+    let run = mock("hosts_error").exchange(&[Request::Hosts { hosts: vec![] }], SECS).unwrap();
     assert_eq!(run.replies, [Reply::Error { code: ErrorCode::Unsupported, message: "no hosts".into() }]);
 }
 
@@ -192,7 +214,7 @@ fn stderr_is_kept_for_the_status_view_and_is_not_parsed() {
 #[test]
 fn lines_before_the_hello_reply_that_are_not_json_are_skipped() {
     // The test harness prints "running 1 test" first, and the mock adds a banner.
-    assert_eq!(mock("noisy_stdout").exchange(&[Request::Hosts {}], SECS).unwrap().hello.name, "mock");
+    assert_eq!(mock("noisy_stdout").exchange(&[Request::Hosts { hosts: vec![] }], SECS).unwrap().hello.name, "mock");
 }
 
 #[test]

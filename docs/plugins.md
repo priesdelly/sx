@@ -73,18 +73,21 @@ A plugin must answer the request types it does not know with an `error` whose `c
 
 ### hosts
 
-sx sends:
-
-```json
-{"v":1,"id":2,"type":"hosts"}
-```
-
-The plugin answers:
+sx sends the host list as it is now:
 
 ```json
 {"v":1,"id":2,"type":"hosts","hosts":[
-  {"alias":"web1","hostname":"10.0.0.1","user":"deploy","port":2222,"tags":["prod"],"meta":{"region":"eu"}},
-  {"alias":"db1","hidden":true,"patch":true}
+  {"alias":"web1","hostname":"10.0.0.1","user":"deploy","port":2222,"source":"config"},
+  {"alias":"db1","source":"known_hosts"}
+]}
+```
+
+The plugin answers with the list it wants:
+
+```json
+{"v":1,"id":2,"type":"hosts","hosts":[
+  {"alias":"web1","hostname":"10.0.0.1","user":"root","port":2222,"tags":["prod"],"meta":{"region":"eu"}},
+  {"alias":"cloud1","hostname":"10.1.2.3"}
 ]}
 ```
 
@@ -92,13 +95,14 @@ Only `alias` is required. The fields of a host are:
 
 | Field | Meaning |
 |---|---|
-| `alias` | The name that ssh gets. |
-| `id` | A name that stays the same when the alias changes. It is the alias when missing. |
+| `alias` | The name that ssh gets. sx uses it to tell the hosts apart. |
 | `hostname`, `user`, `port` | Passed to ssh. |
 | `tags` | Words that the user can search for. |
 | `meta` | Text fields that sx shows next to the host. |
-| `hidden` | The host is left out of the list. |
-| `patch` | The item changes the host that has this alias. It does not add a host. |
+| `source` | Where the host came from: `config`, `known_hosts` or the name of a plugin. sx sets it in what it sends. sx ignores it in what comes back. |
+
+The answer can have `"stop":true` next to `hosts`.
+sx then uses the list as the final one and does not ask the plugins after this one.
 
 ## Errors, limits and time
 
@@ -153,7 +157,8 @@ The user manages plugins with `sx plugin`:
 | `sx plugin add <name> -- <command> [args]` | Saves the plugin. It is off. |
 | `sx plugin enable <name> [--yes]` | Starts the plugin once and shows its name, its version and its capabilities. It turns the plugin on when the user agrees. |
 | `sx plugin status [name]` | Starts the plugin and shows what it offers and which capabilities are approved. It also shows the first lines of its stderr. |
-| `sx plugin refresh [name]` | Asks the plugins that are on for their hosts and saves the answers. |
+| `sx plugin refresh` | Runs the chain of the plugins and saves what they changed. |
+| `sx plugin move <name> <first, last, up or down>` | Changes the place of the plugin in the chain. |
 | `sx plugin list` | Shows the saved plugins and if they are on. |
 | `sx plugin disable <name>` | Turns the plugin off and forgets what the user approved. |
 | `sx plugin remove <name>` | Deletes the saved plugin. |
@@ -168,27 +173,43 @@ Give the full path of the interpreter, and the script as an argument.
 
 ## Providing hosts
 
-To give hosts, offer `hosts` in `caps` and answer the `hosts` request.
+To work on the host list, offer `hosts` in `caps` and answer the `hosts` request.
 The user must approve `hosts` when they enable the plugin.
+The user sees that the plugin can read and change the host list.
 
-sx asks when the TUI starts and when the user runs `sx plugin refresh`.
-It saves the answer, and it uses the saved answer when the plugin fails or is slow.
-A host list that arrives on a refresh replaces the saved list.
-An answer with an error does not.
+### The chain
 
-How sx uses the items:
+sx reads the hosts from `~/.ssh/config` and `~/.ssh/known_hosts`.
+Then it asks the plugins that are on, in the order that `sx plugin list` shows.
+Each plugin gets the list that the plugin before it made.
+The answer of a plugin is the whole list, so a plugin that wants to keep the hosts it got must send them back.
+A plugin that only adds a host sends back the list it got, and the new host at the end.
 
-- An item with a new `alias` is a new host. Its source is the name of the plugin.
-- An item with an `alias` that exists is ignored, so a host from `~/.ssh/config` wins.
-  Two plugins that give the same `alias`: the first plugin in `config.toml` wins.
-- An item with `patch` set changes the host that has this `alias`.
-  It changes only the fields that it has.
-  sx tells ssh about the change, so the connection uses it.
-  An item with `patch` for an `alias` that does not exist does nothing.
-- An item with `patch` and `hidden` set takes the host out of the list.
+How sx reads the answer:
 
-sx connects to a new host as `ssh -o HostName=<hostname> -l <user> -p <port> <alias>`.
-It leaves out the options that the item does not set.
+- A host with an `alias` that was in the list is that host. A field that the item has replaces the field of the host.
+  A field that the item does not have keeps its value.
+- A host with a new `alias` is a new host. Its source is the name of the plugin.
+- A host that was in the list and is not in the answer is removed.
+- The order of the answer is the order of the list.
+  The TUI sorts the list by the column that the user chose, so the order matters for plugins that come later.
+- An item that is not valid, or an `alias` that comes twice, is left out. The first one counts.
+- An answer with more than 10,000 hosts is refused as a whole.
+- An empty answer removes every host.
+
+A plugin can end the chain with `"stop":true`.
+sx shows which plugin ended it in `sx plugin refresh` and in `sx plugin status`.
+
+If a plugin fails (it does not start, it is too slow, it sends something that is not valid, or it answers with an error),
+sx skips it, and the next plugin gets the list as it was.
+sx then does not save the result of that run.
+The list that was saved before stays, so a plugin that is down does not remove hosts.
+
+### Connecting
+
+sx connects to a host that a plugin added as `ssh -o HostName=<hostname> -l <user> -p <port> <alias>`.
+It leaves out the options that the plugin did not set.
+For a host from `~/.ssh/config` that a plugin changed, sx gives ssh only the fields that changed.
 The arguments that the user typed come first, so they win.
 
 sx leaves out an item when:
@@ -197,6 +218,11 @@ sx leaves out an item when:
 - the `hostname` or the `user` is not a safe word in the same way (a `hostname` may also have `[` and `]`),
 - the `port` is `0`.
 
-The answer can have at most 10,000 hosts.
-An answer with more is refused as a whole.
-`tags` and `meta` are saved, and sx does not show them yet.
+`tags` and `meta` are accepted, and sx does not use them yet.
+
+### The saved list
+
+sx saves what the plugins changed in `plugins/hosts.json` in its config directory.
+It saves the hosts that were added, the fields that were changed, and the aliases that were removed.
+It does not save the whole list.
+When the user edits `~/.ssh/config`, the new hosts are there at once, and the plugins change them at the next refresh.

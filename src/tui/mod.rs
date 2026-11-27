@@ -369,14 +369,16 @@ impl App {
         let Some(rx) = &self.plugin_rx else { return };
         let Ok(results) = rx.try_recv() else { return };
         self.plugin_rx = None;
-        let problems: Vec<String> = results.iter().filter_map(|(n, r)| r.as_ref().err().map(|e| format!("plugin {n}: {e}"))).collect();
-        let dropped: usize = results.iter().filter_map(|(_, r)| r.as_ref().ok()).map(|f| f.dropped).sum();
+        let problems: Vec<String> = results.results.iter().filter_map(|(n, r)| r.as_ref().err().map(|e| format!("plugin {n}: {e}"))).collect();
+        let dropped: usize = results.results.iter().filter_map(|(_, r)| r.as_ref().ok()).map(|i| i.dropped).sum();
         let hosts = crate::plugin::hosts::load_with_plugins(self.home.as_deref(), &self.cfg, &self.dir);
         self.set_hosts(hosts);
         if let Some(first) = problems.first() {
             self.fail(first.clone());
         } else if dropped > 0 {
             self.fail(format!("a plugin gave {dropped} hosts that sx cannot use"));
+        } else if let Some(name) = results.stopped_by {
+            self.say(format!("plugin {name} ended the chain"));
         }
     }
 

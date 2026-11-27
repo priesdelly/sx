@@ -44,7 +44,8 @@ Usage:
   sx plugin disable <name>                                    turn it off and forget what you approved
   sx plugin remove <name>                                     delete the saved plugin
   sx plugin status [name]                                     start the plugin and show what it offers
-  sx plugin refresh [name]                                    ask the plugins that are on for their hosts now
+  sx plugin refresh                                           ask the plugins for the host list now
+  sx plugin move <name> <first|last|up|down>                  change the order in which the plugins run
   sx completions <bash|zsh|fish|powershell|nushell>           print the completion script
   sx completions --install [bash|zsh|fish|powershell|nushell] [--yes]
                                                               set the completion up for your shell (asks first)

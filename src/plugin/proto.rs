@@ -42,8 +42,8 @@ pub struct Frame<T> {
 pub enum Request {
     /// The first message of every run. Says which versions and transports sx knows.
     Hello { sx_version: String, protocols: Vec<u32>, transports: Vec<String> },
-    /// Asks for the hosts of the plugin.
-    Hosts {},
+    /// Sends the host list as it is now. The plugin answers with the list it wants.
+    Hosts { hosts: Vec<HostItem> },
 }
 
 /// What a plugin answers.
@@ -51,7 +51,12 @@ pub enum Request {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Reply {
     Hello(HelloReply),
-    Hosts { hosts: Vec<HostItem> },
+    /// The host list that the plugin wants. `stop` ends the chain: the plugins after this one are not asked.
+    Hosts {
+        hosts: Vec<HostItem>,
+        #[serde(default)]
+        stop: bool,
+    },
     Error { code: ErrorCode, message: String },
 }
 
@@ -70,14 +75,11 @@ pub struct HelloReply {
     pub transports: Vec<String>,
 }
 
-/// A host that a plugin gives, or a change to a host that exists.
+/// One host in the list that sx sends to a plugin and that the plugin sends back.
 #[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq)]
 pub struct HostItem {
-    /// The name that ssh gets.
+    /// The name that ssh gets. It is what sx uses to tell the hosts apart.
     pub alias: String,
-    /// A name that stays the same when the alias changes. It is the alias when missing.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hostname: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -88,16 +90,10 @@ pub struct HostItem {
     pub tags: Vec<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub meta: BTreeMap<String, String>,
-    /// The host is left out of the list.
-    #[serde(default, skip_serializing_if = "is_false")]
-    pub hidden: bool,
-    /// The item changes the host with this alias, and does not add one.
-    #[serde(default, skip_serializing_if = "is_false")]
-    pub patch: bool,
-}
-
-fn is_false(b: &bool) -> bool {
-    !*b
+    /// Where the host came from: `config`, `known_hosts` or the name of a plugin. sx sets it in what
+    /// it sends. sx ignores it in what comes back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]

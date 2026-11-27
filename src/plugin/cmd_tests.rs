@@ -1,4 +1,4 @@
-use super::cmd::{add, approve, disable, quote_all, remove, review, show, status};
+use super::cmd::{Place, add, approve, disable, move_plugin, quote_all, remove, review, show, status};
 use super::proto::HelloReply;
 use super::transport::{Exchange, PluginError, Transport};
 use super::trust::{Approval, approval};
@@ -60,7 +60,7 @@ fn review_shows_what_the_plugin_offers_and_what_sx_ignores() {
     let r = review(&cfg, "inv", &mut answers(&["hosts", "teleport"])).unwrap();
     assert_eq!((r.grant.as_slice(), r.ignored.as_slice()), (["hosts".to_string()].as_slice(), ["teleport".to_string()].as_slice()));
     let text = show(&r);
-    assert!(text.contains("inv 1.2") && text.contains("it can: hosts") && text.contains("ignored: teleport"), "{text}");
+    assert!(text.contains("inv 1.2") && text.contains("hosts: read your host list") && text.contains("and change it") && text.contains("ignored: teleport"), "{text}");
     assert!(text.contains("ssh box inv"));
 }
 
@@ -110,4 +110,60 @@ fn status_marks_each_capability() {
 #[test]
 fn a_command_is_shown_with_quotes_where_a_space_needs_them() {
     assert_eq!(quote_all(&cmd(&["ssh", "my box", "", "a"])), r#"ssh "my box" "" a"#);
+}
+
+fn names(cfg: &Config) -> Vec<String> {
+    super::ordered(cfg).into_iter().map(|(n, _)| n.to_string()).collect()
+}
+
+fn three() -> Config {
+    let mut cfg = Config::default();
+    for n in ["zed", "alpha", "mid"] {
+        add(&mut cfg, n, cmd(&["x"])).unwrap();
+    }
+    cfg
+}
+
+#[test]
+fn a_new_plugin_runs_after_the_others_and_not_in_alphabetical_order() {
+    assert_eq!(names(&three()), ["zed", "alpha", "mid"]);
+}
+
+#[test]
+fn plugins_that_are_not_in_the_order_run_last_in_alphabetical_order() {
+    let mut cfg = three();
+    cfg.plugin_order = vec!["mid".into(), "gone".into(), "mid".into()];
+    assert_eq!(names(&cfg), ["mid", "alpha", "zed"], "an unknown name and a repeat are ignored");
+    cfg.plugin_order.clear();
+    assert_eq!(names(&cfg), ["alpha", "mid", "zed"]);
+}
+
+#[test]
+fn move_changes_the_place_and_keeps_it_in_the_config() {
+    let mut cfg = three();
+    move_plugin(&mut cfg, "mid", Place::First).unwrap();
+    assert_eq!(names(&cfg), ["mid", "zed", "alpha"]);
+    move_plugin(&mut cfg, "mid", Place::Down).unwrap();
+    assert_eq!(names(&cfg), ["zed", "mid", "alpha"]);
+    move_plugin(&mut cfg, "alpha", Place::Up).unwrap();
+    assert_eq!(names(&cfg), ["zed", "alpha", "mid"]);
+    move_plugin(&mut cfg, "zed", Place::Last).unwrap();
+    assert_eq!(names(&cfg), ["alpha", "mid", "zed"]);
+    assert_eq!(cfg.plugin_order, ["alpha", "mid", "zed"]);
+    move_plugin(&mut cfg, "alpha", Place::Up).unwrap();
+    move_plugin(&mut cfg, "zed", Place::Down).unwrap();
+    assert_eq!(names(&cfg), ["alpha", "mid", "zed"], "the first cannot go up and the last cannot go down");
+    assert!(move_plugin(&mut cfg, "none", Place::Up).is_err());
+    assert_eq!(Place::parse("last"), Some(Place::Last));
+    assert_eq!(Place::parse("middle"), None);
+}
+
+#[test]
+fn remove_takes_the_plugin_out_of_the_order() {
+    let mut cfg = three();
+    remove(&mut cfg, "alpha").unwrap();
+    assert_eq!(cfg.plugin_order, ["zed", "mid"]);
+    let text = toml::to_string(&cfg).unwrap();
+    assert!(text.contains("plugin_order"), "{text}");
+    assert_eq!(toml::from_str::<Config>(&text).unwrap(), cfg);
 }

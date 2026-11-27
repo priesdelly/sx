@@ -17,7 +17,7 @@ use super::transport::Transport;
 use super::trust::{self, Approval};
 use super::transport_for;
 
-pub const USAGE: &str = "usage: sx plugin list | add <name> -- <command> [args] | remove <name> | enable <name> [--yes] | disable <name> | status [name] | refresh [name]";
+pub const USAGE: &str = "usage: sx plugin list | add <name> -- <command> [args] | remove <name> | enable <name> [--yes] | disable <name> | status [name] | refresh | move <name> <first|last|up|down>";
 
 /// The hash of what the plugins of this sx version send to a server. No capability sends content
 /// yet, so it is the hash of nothing.
@@ -32,11 +32,52 @@ pub fn add(cfg: &mut Config, name: &str, command: Vec<String>) -> Result<(), Str
         return Err(format!("a plugin named {name} exists, remove it first"));
     }
     cfg.plugins.insert(name.to_string(), PluginSpec { command, ..PluginSpec::default() });
+    cfg.plugin_order.retain(|n| n != name);
+    cfg.plugin_order.push(name.to_string());
     Ok(())
 }
 
 pub fn remove(cfg: &mut Config, name: &str) -> Result<(), String> {
+    cfg.plugin_order.retain(|n| n != name);
     cfg.plugins.remove(name).map(|_| ()).ok_or_else(|| format!("no plugin named {name}"))
+}
+
+/// Where `move` puts a plugin in the order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Place {
+    First,
+    Last,
+    Up,
+    Down,
+}
+
+impl Place {
+    pub fn parse(s: &str) -> Option<Place> {
+        match s {
+            "first" => Some(Place::First),
+            "last" => Some(Place::Last),
+            "up" => Some(Place::Up),
+            "down" => Some(Place::Down),
+            _ => None,
+        }
+    }
+}
+
+/// Changes the place of a plugin in the order. A plugin that is first cannot go up, and one that is
+/// last cannot go down: that is no change.
+pub fn move_plugin(cfg: &mut Config, name: &str, to: Place) -> Result<(), String> {
+    let mut names: Vec<String> = super::ordered(cfg).into_iter().map(|(n, _)| n.to_string()).collect();
+    let at = names.iter().position(|n| n == name).ok_or_else(|| format!("no plugin named {name}"))?;
+    let target = match to {
+        Place::First => 0,
+        Place::Last => names.len() - 1,
+        Place::Up => at.saturating_sub(1),
+        Place::Down => (at + 1).min(names.len() - 1),
+    };
+    let moved = names.remove(at);
+    names.insert(target, moved);
+    cfg.plugin_order = names;
+    Ok(())
 }
 
 /// Turns the plugin off. What the user approved is dropped, so turning it on again asks again.
@@ -70,12 +111,23 @@ pub fn review(cfg: &Config, name: &str, transport: &mut dyn Transport) -> Result
     Ok(Review { name: name.to_string(), command: spec.command.clone(), title, grant, ignored })
 }
 
+/// What a capability lets a plugin do, for the question that the user answers.
+fn describe(cap: &str) -> &'static str {
+    match cap {
+        "hosts" => "read your host list (names, host names, users, ports) and change it",
+        _ => "",
+    }
+}
+
 pub fn show(r: &Review) -> String {
     let mut out = format!("plugin {} ({})\ncommand: {}\n", r.name, r.title, quote_all(&r.command));
     if r.grant.is_empty() {
         out.push_str("it offers nothing that this sx can use\n");
     } else {
-        out.push_str(&format!("it can: {}\n", r.grant.join(", ")));
+        out.push_str("it can:\n");
+        for cap in &r.grant {
+            out.push_str(&format!("  {cap}: {}\n", describe(cap)));
+        }
     }
     if !r.ignored.is_empty() {
         out.push_str(&format!("not supported by this sx, ignored: {}\n", r.ignored.join(", ")));
@@ -172,13 +224,13 @@ pub fn run(args: &[String]) -> ExitCode {
             if cfg.plugins.is_empty() {
                 println!("no plugins. Add one with: sx plugin add <name> -- <command>");
             }
-            for (name, spec) in &cfg.plugins {
+            for (i, (name, spec)) in super::ordered(&cfg).into_iter().enumerate() {
                 let state = match trust::approval(spec, &current_hash(name)) {
                     Approval::Off => "off",
                     Approval::Approved => "on",
                     Approval::Changed => "changed",
                 };
-                println!("{name:<16} {state:<8} {}", quote_all(&spec.command));
+                println!("{:<3}{name:<16} {state:<8} {}", i + 1, quote_all(&spec.command));
             }
             ExitCode::SUCCESS
         }
@@ -195,41 +247,48 @@ pub fn run(args: &[String]) -> ExitCode {
         ["add", ..] => fail("usage: sx plugin add <name> -- <command> [args]"),
         ["remove", name] => match remove(&mut cfg, name) {
             Ok(()) => {
-                hosts::forget(&dir, name);
+                hosts::forget(&dir);
                 save(&cfg)
             }
             Err(e) => fail(e),
         },
         ["disable", name] => match disable(&mut cfg, name) {
             Ok(()) => {
-                hosts::forget(&dir, name);
+                hosts::forget(&dir);
                 save(&cfg)
             }
             Err(e) => fail(e),
         },
-        ["refresh"] | ["refresh", _] => {
-            let names: Vec<String> = match rest.as_slice() {
-                [_, name] => vec![name.to_string()],
-                _ => cfg.plugins.iter().filter(|(_, s)| s.enabled).map(|(n, _)| n.clone()).collect(),
-            };
-            if names.is_empty() {
-                println!("no plugin is on");
+        ["move", name, place] => match Place::parse(place) {
+            Some(to) => match move_plugin(&mut cfg, name, to) {
+                Ok(()) => save(&cfg),
+                Err(e) => fail(e),
+            },
+            None => fail("usage: sx plugin move <name> <first|last|up|down>"),
+        },
+        ["refresh"] => {
+            let active = hosts::active(&cfg);
+            if active.is_empty() {
+                println!("no plugin is on with hosts approved");
             }
-            let mut bad = false;
-            for name in names {
-                let Some(spec) = cfg.plugins.get(&name) else { return fail(format!("no plugin named {name}")) };
-                let mut transport = transport_for(&name, spec, &dir);
-                match hosts::refresh(&dir, &name, spec, &mut transport) {
-                    Ok(got) if got.dropped == 0 => println!("{name}: {} hosts", got.hosts.len()),
-                    Ok(got) => println!("{name}: {} hosts, {} left out because they are not valid", got.hosts.len(), got.dropped),
-                    Err(e) => {
-                        bad = true;
-                        log::error(with_stderr(vec![format!("{name}: {e}")], &transport.stderr).join("
-"));
-                    }
+            let base = config::home_dir().map(|h| crate::ssh_config::load_hosts(&h)).unwrap_or_default();
+            let refreshed = hosts::refresh(&cfg, &dir, &base);
+            for (name, result) in &refreshed.results {
+                match result {
+                    Ok(info) if info.dropped == 0 => println!("{name}: the list has {} hosts", info.hosts),
+                    Ok(info) => println!("{name}: the list has {} hosts, {} items left out because they are not valid or came twice", info.hosts, info.dropped),
+                    Err(e) => log::error(format!("{name}: {e}")),
                 }
             }
-            if bad { ExitCode::FAILURE } else { ExitCode::SUCCESS }
+            if let Some(name) = &refreshed.stopped_by {
+                println!("{name} ended the chain, the plugins after it were not asked");
+            }
+            if refreshed.all_ok() {
+                ExitCode::SUCCESS
+            } else {
+                log::warn("a plugin failed, so the saved hosts are as they were");
+                ExitCode::FAILURE
+            }
         }
         ["enable", name, flags @ ..] if flags.iter().all(|f| *f == "--yes") => {
             let Some(spec) = cfg.plugins.get(*name) else { return fail(format!("no plugin named {name}")) };
@@ -264,11 +323,12 @@ pub fn run(args: &[String]) -> ExitCode {
         ["status"] | ["status", _] => {
             let names: Vec<String> = match rest.as_slice() {
                 [_, name] => vec![name.to_string()],
-                _ => cfg.plugins.keys().cloned().collect(),
+                _ => super::ordered(&cfg).into_iter().map(|(n, _)| n.to_string()).collect(),
             };
             if names.is_empty() {
                 println!("no plugins");
             }
+            let stopped_by = hosts::load_delta(&dir).stopped_by;
             let mut bad = false;
             for name in names {
                 let Some(spec) = cfg.plugins.get(&name) else { return fail(format!("no plugin named {name}")) };
@@ -276,7 +336,11 @@ pub fn run(args: &[String]) -> ExitCode {
                 match status(&cfg, &name, &mut transport) {
                     Ok(lines) => {
                         bad |= lines.iter().any(|l| l.contains("fails:"));
-                        println!("{}", with_stderr(lines, &transport.stderr).join("\n"));
+                        let mut lines = with_stderr(lines, &transport.stderr);
+                        if stopped_by.as_deref() == Some(name.as_str()) {
+                            lines.push("  ended the chain at the last refresh".to_string());
+                        }
+                        println!("{}", lines.join("\n"));
                     }
                     Err(e) => return fail(e),
                 }

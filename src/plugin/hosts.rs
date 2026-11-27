@@ -1,9 +1,15 @@
-//! Hosts that plugins give: ask for them, keep the last answer, and merge them into the host list.
+//! The host list and the plugins.
 //!
-//! The answer of a plugin is saved in `<config dir>/plugins/<name>/hosts.json`. The TUI and the
-//! command line read that file, so they do not wait for a plugin. A refresh asks the plugins again
-//! and replaces the file, but only when the plugin answered well.
+//! sx reads the hosts from `~/.ssh/config` and `~/.ssh/known_hosts`. Then it asks each plugin that is
+//! on, one after the other, in the order of `plugin_order`. A plugin gets the list as it is and
+//! answers with the list it wants. It can add hosts, remove them, change them and put them in another
+//! order. The next plugin gets what the one before made. A plugin can stop the chain.
+//!
+//! sx saves what the chain changed (the hosts that were added, changed and removed) in
+//! `<config dir>/plugins/hosts.json`. The TUI and the command line read that file, so they do not wait
+//! for a plugin. A refresh runs the chain again and replaces the file.
 
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -22,21 +28,6 @@ pub const MAX_HOSTS: usize = 10_000;
 /// The capability name.
 pub const CAP: &str = "hosts";
 
-/// The hosts of one plugin.
-#[derive(Debug, Clone, PartialEq)]
-pub struct PluginHosts {
-    pub plugin: String,
-    pub hosts: Vec<HostItem>,
-}
-
-/// What a plugin gave.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Fetched {
-    pub hosts: Vec<HostItem>,
-    /// How many items sx left out because they were not valid.
-    pub dropped: usize,
-}
-
 /// A word that is safe to give to ssh: it is not empty, has no space or control character, and does
 /// not start with `-`, which ssh would read as an option.
 fn safe_word(s: &str, extra: &str) -> bool {
@@ -52,90 +43,146 @@ pub fn valid(item: &HostItem) -> bool {
         && item.hostname.as_deref().is_none_or(|h| safe_word(h, ":%[]"))
         && item.user.as_deref().is_none_or(|u| safe_word(u, "+"))
         && item.port.is_none_or(|p| p > 0)
-        && item.id.as_deref().is_none_or(|i| !i.is_empty() && i.len() <= 255 && !i.contains(char::is_control))
 }
 
-/// Asks the plugin for its hosts.
-pub fn fetch(spec: &PluginSpec, transport: &mut dyn Transport) -> Result<Fetched, String> {
+/// What sx sends to a plugin for one host.
+pub fn to_item(e: &HostEntry) -> HostItem {
+    HostItem {
+        alias: e.alias.clone(),
+        hostname: e.hostname.clone(),
+        user: e.user.clone(),
+        port: e.port.as_deref().and_then(|p| p.parse().ok()),
+        source: Some(e.source.label().to_string()),
+        ..HostItem::default()
+    }
+}
+
+/// What a plugin answered.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Fetched {
+    pub hosts: Vec<HostItem>,
+    /// How many items sx left out because they were not valid, or came twice.
+    pub dropped: usize,
+    /// The plugin ended the chain.
+    pub stop: bool,
+}
+
+/// Sends the list to the plugin and reads the list it wants.
+pub fn fetch(spec: &PluginSpec, transport: &mut dyn Transport, input: &[HostItem]) -> Result<Fetched, String> {
     if !spec.enabled || !spec.caps.iter().any(|c| c == CAP) {
         return Err("the plugin is off, or you did not approve hosts".into());
     }
-    let run = transport.exchange(&[Request::Hosts {}], spec.timeout()).map_err(|e| e.to_string())?;
+    let request = Request::Hosts { hosts: input.to_vec() };
+    let run = transport.exchange(&[request], spec.timeout()).map_err(|e| e.to_string())?;
     if !run.hello.caps.iter().any(|c| c == CAP) {
         return Err("the plugin does not offer hosts".into());
     }
     match run.replies.into_iter().next() {
-        Some(Reply::Hosts { hosts }) => {
+        Some(Reply::Hosts { hosts, stop }) => {
             if hosts.len() > MAX_HOSTS {
                 return Err(format!("the plugin gave {} hosts, the most is {MAX_HOSTS}", hosts.len()));
             }
             let total = hosts.len();
-            let hosts: Vec<HostItem> = hosts.into_iter().filter(valid).collect();
-            Ok(Fetched { dropped: total - hosts.len(), hosts })
+            let mut seen = HashSet::new();
+            let hosts: Vec<HostItem> = hosts.into_iter().filter(|h| valid(h) && seen.insert(h.alias.clone())).collect();
+            Ok(Fetched { dropped: total - hosts.len(), hosts, stop })
         }
         Some(Reply::Error { code, message }) => Err(format!("the plugin refused: {} ({message})", code.as_str())),
         _ => Err("the plugin did not answer the hosts request".into()),
     }
 }
 
-#[derive(Serialize, Deserialize)]
-struct Cache {
-    hosts: Vec<HostItem>,
-}
-
-pub fn cache_dir(dir: &Path, name: &str) -> PathBuf {
-    dir.join("plugins").join(name)
-}
-
-pub fn save_cache(dir: &Path, name: &str, hosts: &[HostItem]) -> io::Result<()> {
-    let folder = cache_dir(dir, name);
-    fs::create_dir_all(&folder)?;
-    let text = serde_json::to_string(&Cache { hosts: hosts.to_vec() }).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-    crate::config::write_atomic(&folder.join("hosts.json"), text.as_bytes())
-}
-
-/// What the plugin gave last time. A missing or damaged file is an empty list.
-pub fn load_cache(dir: &Path, name: &str) -> Vec<HostItem> {
-    let Ok(text) = fs::read_to_string(cache_dir(dir, name).join("hosts.json")) else { return Vec::new() };
-    let hosts = serde_json::from_str::<Cache>(&text).map(|c| c.hosts).unwrap_or_default();
-    hosts.into_iter().filter(valid).take(MAX_HOSTS).collect()
-}
-
-/// Forgets what a plugin gave.
-pub fn forget(dir: &Path, name: &str) {
-    let _ = fs::remove_dir_all(cache_dir(dir, name));
-}
-
-/// The saved hosts of the plugins that are on and may give hosts, in the order of the config.
-pub fn cached(cfg: &Config, dir: &Path) -> Vec<PluginHosts> {
-    cfg.plugins
+/// Makes the list that a plugin wants.
+///
+/// - An item with an alias that is in the list is that host. A field that the item has replaces the
+///   field of the host. A field that the item has not keeps its value.
+/// - An item with a new alias is a new host. Its source is the plugin.
+/// - A host that has no item is removed.
+/// - The order is the order of the items.
+pub fn interpret(current: &[HostEntry], items: &[HostItem], plugin: &str) -> Vec<HostEntry> {
+    let by_alias: HashMap<&str, &HostEntry> = current.iter().map(|h| (h.alias.as_str(), h)).collect();
+    items
         .iter()
-        .filter(|(_, s)| s.enabled && s.caps.iter().any(|c| c == CAP))
-        .map(|(name, _)| PluginHosts { plugin: name.clone(), hosts: load_cache(dir, name) })
-        .filter(|p| !p.hosts.is_empty())
-        .collect()
-}
-
-/// Asks one plugin and saves the answer. Gives the number of hosts.
-pub fn refresh(dir: &Path, name: &str, spec: &PluginSpec, transport: &mut dyn Transport) -> Result<Fetched, String> {
-    let got = fetch(spec, transport)?;
-    save_cache(dir, name, &got.hosts).map_err(|e| format!("cannot save the hosts: {e}"))?;
-    Ok(got)
-}
-
-/// The result of a refresh for each plugin that was asked.
-pub type Refreshed = Vec<(String, Result<Fetched, String>)>;
-
-/// Asks every plugin that is on and may give hosts. Gives the result of each.
-pub fn refresh_all(cfg: &Config, dir: &Path) -> Refreshed {
-    cfg.plugins
-        .iter()
-        .filter(|(_, s)| s.enabled && s.caps.iter().any(|c| c == CAP))
-        .map(|(name, spec)| {
-            let mut transport = super::transport_for(name, spec, dir);
-            (name.clone(), refresh(dir, name, spec, &mut transport))
+        .map(|item| {
+            let mut e = match by_alias.get(item.alias.as_str()) {
+                Some(h) => (*h).clone(),
+                None => HostEntry {
+                    alias: item.alias.clone(),
+                    hostname: None,
+                    user: None,
+                    port: None,
+                    source: Source::Plugin(plugin.to_string()),
+                    plugin_args: Vec::new(),
+                },
+            };
+            e.hostname = item.hostname.clone().or(e.hostname);
+            e.user = item.user.clone().or(e.user);
+            e.port = item.port.map(|p| p.to_string()).or(e.port);
+            e
         })
         .collect()
+}
+
+/// A host that a plugin added.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct Added {
+    pub plugin: String,
+    #[serde(flatten)]
+    pub item: HostItem,
+}
+
+/// What the plugins changed in the list that sx read from the ssh files.
+#[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq)]
+pub struct Delta {
+    #[serde(default)]
+    pub added: Vec<Added>,
+    /// Hosts that exist. Each item has the alias and only the fields that changed.
+    #[serde(default)]
+    pub changed: Vec<HostItem>,
+    #[serde(default)]
+    pub removed: Vec<String>,
+    /// The plugin that ended the chain at the last refresh.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stopped_by: Option<String>,
+}
+
+impl Delta {
+    pub fn is_empty(&self) -> bool {
+        self.added.is_empty() && self.changed.is_empty() && self.removed.is_empty()
+    }
+}
+
+/// What differs between the list that sx read and the list that the plugins made.
+pub fn diff(base: &[HostEntry], made: &[HostEntry]) -> Delta {
+    let by_alias: HashMap<&str, &HostEntry> = base.iter().map(|h| (h.alias.as_str(), h)).collect();
+    let kept: HashSet<&str> = made.iter().map(|h| h.alias.as_str()).collect();
+    let mut delta = Delta::default();
+    for e in made {
+        match by_alias.get(e.alias.as_str()) {
+            None => {
+                let mut item = to_item(e);
+                item.source = None;
+                delta.added.push(Added { plugin: e.source.label().to_string(), item });
+            }
+            Some(b) => {
+                let mut c = HostItem { alias: e.alias.clone(), ..HostItem::default() };
+                if e.hostname != b.hostname {
+                    c.hostname.clone_from(&e.hostname);
+                }
+                if e.user != b.user {
+                    c.user.clone_from(&e.user);
+                }
+                if e.port != b.port {
+                    c.port = e.port.as_deref().and_then(|p| p.parse().ok());
+                }
+                if c.hostname.is_some() || c.user.is_some() || c.port.is_some() {
+                    delta.changed.push(c);
+                }
+            }
+        }
+    }
+    delta.removed = base.iter().filter(|h| !kept.contains(h.alias.as_str())).map(|h| h.alias.clone()).collect();
+    delta
 }
 
 /// The ssh arguments that make ssh reach the host as the plugin says. An alias that is not in
@@ -154,49 +201,161 @@ fn ssh_args(item: &HostItem) -> Vec<String> {
     args
 }
 
-/// Puts the hosts of the plugins in the list.
-///
-/// - A host with a new alias is added, and its source is the plugin.
-/// - A host whose alias exists already is left alone, so `~/.ssh/config` wins.
-/// - An item with `patch` changes the host that has its alias: only the fields it has.
-/// - An item with `hidden` takes the host out of the list.
-pub fn merge(mut list: Vec<HostEntry>, plugins: &[PluginHosts]) -> Vec<HostEntry> {
-    let mut hidden: Vec<&str> = Vec::new();
-    for p in plugins {
-        for item in &p.hosts {
-            let at = list.iter().position(|h| h.alias == item.alias);
-            if item.patch {
-                let Some(i) = at else { continue };
-                if item.hidden {
-                    hidden.push(&item.alias);
-                    continue;
-                }
-                let h = &mut list[i];
-                h.hostname = item.hostname.clone().or(h.hostname.take());
-                h.user = item.user.clone().or(h.user.take());
-                h.port = item.port.map(|p| p.to_string()).or(h.port.take());
-                // The newest patch goes first, and ssh keeps the first value.
-                let mut args = ssh_args(item);
-                args.append(&mut h.plugin_args);
-                h.plugin_args = args;
-            } else if at.is_none() && !item.hidden {
-                list.push(HostEntry {
-                    alias: item.alias.clone(),
-                    hostname: item.hostname.clone(),
-                    user: item.user.clone(),
-                    port: item.port.map(|p| p.to_string()),
-                    source: Source::Plugin(p.plugin.clone()),
-                    plugin_args: ssh_args(item),
-                });
-            }
+/// Puts what the plugins changed in a list that was read from the ssh files. A host that the plugins
+/// removed stays out. A change to a host that is not in the list any more is ignored. A host that
+/// a plugin added and the list has now is left as it is.
+pub fn apply(mut list: Vec<HostEntry>, delta: &Delta) -> Vec<HostEntry> {
+    if delta.is_empty() {
+        return list;
+    }
+    let removed: HashSet<&str> = delta.removed.iter().map(String::as_str).collect();
+    list.retain(|h| !removed.contains(h.alias.as_str()));
+    let at: HashMap<String, usize> = list.iter().enumerate().map(|(i, h)| (h.alias.clone(), i)).collect();
+    for c in &delta.changed {
+        if let Some(&i) = at.get(&c.alias) {
+            let h = &mut list[i];
+            h.hostname = c.hostname.clone().or(h.hostname.take());
+            h.user = c.user.clone().or(h.user.take());
+            h.port = c.port.map(|p| p.to_string()).or(h.port.take());
+            h.plugin_args = ssh_args(c);
         }
     }
-    list.retain(|h| !hidden.contains(&h.alias.as_str()));
+    for a in &delta.added {
+        if !at.contains_key(&a.item.alias) {
+            list.push(HostEntry {
+                alias: a.item.alias.clone(),
+                hostname: a.item.hostname.clone(),
+                user: a.item.user.clone(),
+                port: a.item.port.map(|p| p.to_string()),
+                source: Source::Plugin(a.plugin.clone()),
+                plugin_args: ssh_args(&a.item),
+            });
+        }
+    }
     list
 }
 
-/// The host list with the saved hosts of the plugins.
+/// What one plugin gave in a refresh.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Info {
+    /// The length of the list that it made.
+    pub hosts: usize,
+    pub dropped: usize,
+}
+
+/// The result of a refresh.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Refreshed {
+    /// For each plugin that was asked, in order.
+    pub results: Vec<(String, Result<Info, String>)>,
+    /// The plugin that ended the chain.
+    pub stopped_by: Option<String>,
+}
+
+impl Refreshed {
+    pub fn all_ok(&self) -> bool {
+        self.results.iter().all(|(_, r)| r.is_ok())
+    }
+}
+
+/// The reason of a failure, with the first line of stderr when the plugin wrote one.
+fn failure(reason: String, stderr: &str) -> String {
+    match stderr.lines().map(str::trim).find(|l| !l.is_empty()) {
+        Some(line) => format!("{reason} (stderr: {})", line.chars().take(200).collect::<String>()),
+        None => reason,
+    }
+}
+
+/// Runs the chain on `base`. A plugin that fails is skipped: the list goes on as it was.
+pub fn run_chain_with(
+    plugins: &[(String, PluginSpec)],
+    base: &[HostEntry],
+    make: &mut dyn FnMut(&str, &PluginSpec) -> Box<dyn Transport>,
+) -> (Delta, Refreshed) {
+    let mut current: Vec<HostEntry> = base.to_vec();
+    let mut refreshed = Refreshed::default();
+    for (name, spec) in plugins {
+        let mut transport = make(name, spec);
+        let input: Vec<HostItem> = current.iter().map(to_item).collect();
+        match fetch(spec, transport.as_mut(), &input) {
+            Ok(got) => {
+                current = interpret(&current, &got.hosts, name);
+                refreshed.results.push((name.clone(), Ok(Info { hosts: current.len(), dropped: got.dropped })));
+                if got.stop {
+                    refreshed.stopped_by = Some(name.clone());
+                    break;
+                }
+            }
+            Err(e) => refreshed.results.push((name.clone(), Err(failure(e, transport.stderr())))),
+        }
+    }
+    let mut delta = diff(base, &current);
+    delta.stopped_by.clone_from(&refreshed.stopped_by);
+    (delta, refreshed)
+}
+
+/// The plugins that are on and may give hosts, in order.
+pub fn active(cfg: &Config) -> Vec<(String, PluginSpec)> {
+    super::ordered(cfg)
+        .into_iter()
+        .filter(|(_, s)| s.enabled && s.caps.iter().any(|c| c == CAP))
+        .map(|(n, s)| (n.to_string(), s.clone()))
+        .collect()
+}
+
+pub fn cache_path(dir: &Path) -> PathBuf {
+    dir.join("plugins").join("hosts.json")
+}
+
+pub fn save_delta(dir: &Path, delta: &Delta) -> io::Result<()> {
+    fs::create_dir_all(dir.join("plugins"))?;
+    let text = serde_json::to_string(delta).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+    crate::config::write_atomic(&cache_path(dir), text.as_bytes())
+}
+
+/// What the plugins changed at the last refresh. A missing or damaged file is no change, and an item
+/// that is not valid is left out.
+pub fn load_delta(dir: &Path) -> Delta {
+    let Ok(text) = fs::read_to_string(cache_path(dir)) else { return Delta::default() };
+    let mut d: Delta = serde_json::from_str(&text).unwrap_or_default();
+    d.added.retain(|a| valid(&a.item));
+    d.added.truncate(MAX_HOSTS);
+    d.changed.retain(valid);
+    d.removed.truncate(MAX_HOSTS);
+    d
+}
+
+/// Forgets what the plugins changed.
+pub fn forget(dir: &Path) {
+    let _ = fs::remove_file(cache_path(dir));
+}
+
+/// Runs the chain with the plugins of the config and saves the result. When a plugin fails, the file
+/// is left as it was: a list made without that plugin would lose its hosts.
+pub fn refresh(cfg: &Config, dir: &Path, base: &[HostEntry]) -> Refreshed {
+    refresh_with(cfg, dir, base, &mut |name, spec| Box::new(super::transport_for(name, spec, dir)))
+}
+
+pub fn refresh_with(
+    cfg: &Config,
+    dir: &Path,
+    base: &[HostEntry],
+    make: &mut dyn FnMut(&str, &PluginSpec) -> Box<dyn Transport>,
+) -> Refreshed {
+    let (delta, mut refreshed) = run_chain_with(&active(cfg), base, make);
+    if refreshed.all_ok()
+        && let Err(e) = save_delta(dir, &delta)
+    {
+        refreshed.results.push(("sx".to_string(), Err(format!("cannot save the hosts: {e}"))));
+    }
+    refreshed
+}
+
+/// The host list: the ssh files, with what the plugins changed at the last refresh.
 pub fn load_with_plugins(home: Option<&Path>, cfg: &Config, dir: &Path) -> Vec<HostEntry> {
     let base = home.map(crate::ssh_config::load_hosts).unwrap_or_default();
-    merge(base, &cached(cfg, dir))
+    if active(cfg).is_empty() {
+        return base;
+    }
+    apply(base, &load_delta(dir))
 }

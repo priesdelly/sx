@@ -77,7 +77,7 @@ sx [ssh args] <host>                                                 # like ssh,
 sx <host> --options <name>                                           # use the options named <name>, saved for the host (Ctrl-O in the TUI)
 sx --dry-run [ssh args] <host>                                       # print the ssh command, do not run it
 sx init [--presets]                                                  # create the snippet presets and the default profile, --presets adds the missing presets (off) and updates the older ones
-sx plugin <list|add|enable|disable|remove|status|refresh> ...         # manage the plugins, see Plugins
+sx plugin <list|add|enable|disable|remove|status|refresh|move> ...    # manage the plugins, see Plugins
 sx completions <bash|zsh|fish|powershell|nushell>                    # print a completion script
 sx completions --install [bash|zsh|fish|powershell|nushell] [--yes]  # set up shell completion (asks first)
 sx --version                                                         # print the sx version (ssh's -V shows the ssh one)
@@ -472,7 +472,8 @@ The command can also run the program on another machine, for example `ssh box my
 sx plugin add <name> -- <command> [args]   # save a plugin, it is off
 sx plugin enable <name>                    # start it once, show what it can do, and turn it on if you agree
 sx plugin status [name]                    # start it and show what it offers
-sx plugin refresh [name]                   # ask the plugins that are on for their hosts now
+sx plugin refresh                          # ask the plugins for the host list now
+sx plugin move <name> <first|last|up|down> # change the order in which the plugins run
 sx plugin list                             # show the saved plugins and if they are on
 sx plugin disable <name>                   # turn it off and forget what you approved
 sx plugin remove <name>                    # delete it
@@ -488,19 +489,33 @@ A plugin that fails never stops a connection.
 
 ### Hosts from a plugin
 
-A plugin can give hosts.
-sx asks the plugins that are on when the TUI starts, and when you run `sx plugin refresh`.
-It saves the answer in the `plugins` folder of the config directory.
-The TUI shows the saved hosts at once and updates the list when the plugins answer.
-Shell completion and `sx <host>` use the saved hosts too.
-A plugin that fails keeps its last answer.
+A plugin can change the host list.
+sx reads the hosts from `~/.ssh/config` and `~/.ssh/known_hosts`.
+Then it sends the list to each plugin that is on, one after the other.
+A plugin answers with the list it wants.
+It can add hosts, remove them, change them and put them in another order.
+The next plugin gets the list that the one before made.
+A plugin can also end the chain, and then the plugins after it are not asked.
+
+When you enable a plugin, sx says that it can read and change your host list.
+A plugin sees the name, the host name, the user and the port of every host.
+
+sx asks the plugins when the TUI starts, and when you run `sx plugin refresh`.
+It saves what they changed in the `plugins` folder of the config directory.
+The TUI shows the saved list at once and updates it when the plugins answer.
+Shell completion and `sx <host>` use the saved list too.
+If a plugin fails, sx skips it for that run.
+It then keeps the list that it saved before, so a failing plugin does not remove hosts.
 
 A host from a plugin connects like any other host.
 sx gives ssh the host name, the user and the port that the plugin set.
 Your own ssh arguments come first, so they win.
+In the `source` column, a host that a plugin added shows the name of the plugin.
 
-A host from `~/.ssh/config` wins over a plugin host with the same name.
-A plugin can change a host that exists, or hide it.
+The order of the plugins is the order that `sx plugin list` shows.
+A new plugin goes last.
+`sx plugin move <name> <first|last|up|down>` changes the order.
+
 sx leaves out a host with a name that ssh could read as an option, or with a host name, user or port that is not valid.
 sx takes at most 10,000 hosts from one plugin.
 
