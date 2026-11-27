@@ -45,3 +45,53 @@ fn a_host_item_keeps_only_the_fields_it_has() {
     let back: HostItem = serde_json::from_str(r#"{"alias":"db1","future":1}"#).unwrap();
     assert!(back.tags.is_empty() && back.hostname.is_none() && back.source.is_none());
 }
+
+/// Says if everything in `shown` is in `full`, with the same values. `full` may have more.
+fn contains(full: &serde_json::Value, shown: &serde_json::Value) -> bool {
+    use serde_json::Value::{Array, Object};
+    match (full, shown) {
+        (Object(f), Object(s)) => s.iter().all(|(k, v)| f.get(k).is_some_and(|x| contains(x, v))),
+        (Array(f), Array(s)) => f.len() == s.len() && f.iter().zip(s).all(|(x, v)| contains(x, v)),
+        (f, s) => f == s,
+    }
+}
+
+/// The messages that the guide shows: the fenced `json` blocks and the inline code that starts a message.
+fn guide_messages() -> Vec<String> {
+    let text = include_str!("../../../docs/plugins.md");
+    let mut out = Vec::new();
+    let mut block: Option<String> = None;
+    for line in text.lines() {
+        if line == "```json" {
+            block = Some(String::new());
+        } else if line == "```" {
+            out.extend(block.take());
+        } else if let Some(b) = block.as_mut() {
+            b.push_str(line);
+        } else {
+            let mut rest = line;
+            while let Some(start) = rest.find("`{\"v\"") {
+                let after = &rest[start + 1..];
+                let end = after.find('`').expect("an inline message ends with a backtick");
+                out.push(after[..end].to_string());
+                rest = &after[end..];
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn every_message_in_the_guide_is_one_that_sx_reads_or_writes() {
+    let messages = guide_messages();
+    let json = |t: &str| serde_json::from_str::<serde_json::Value>(t).unwrap();
+    assert!(!contains(&json(r#"{"a":1}"#), &json(r#"{"b":1}"#)) && !contains(&json(r#"{"a":1}"#), &json(r#"{"a":2}"#)), "the check can fail");
+    assert!(messages.len() >= 15, "the guide shows its messages: {}", messages.len());
+    for text in &messages {
+        let shown: serde_json::Value = serde_json::from_str(text).unwrap_or_else(|e| panic!("not JSON: {e}\n{text}"));
+        let as_request = serde_json::from_str::<Frame<Request>>(text).ok().map(|f| serde_json::to_value(f).unwrap());
+        let as_reply = serde_json::from_str::<Frame<Reply>>(text).ok().map(|f| serde_json::to_value(f).unwrap());
+        let known = [as_request, as_reply].into_iter().flatten().any(|full| contains(&full, &shown));
+        assert!(known, "no request or reply of sx has all the fields of this message:\n{text}");
+    }
+}

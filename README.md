@@ -498,7 +498,7 @@ It uses the bash `DEBUG` trap, so a `DEBUG` trap that the server's own rc sets s
 A plugin is a program that sx starts and talks to.
 It can be written in any language.
 The command can also run the program on another machine, for example `ssh box my-plugin`.
-`docs/plugins.md` is the guide for people who write a plugin.
+[docs/plugins.md](docs/plugins.md) is the guide for people who write a plugin.
 
 ```sh
 sx plugin add <name> -- <command> [args]   # save a plugin, it is off

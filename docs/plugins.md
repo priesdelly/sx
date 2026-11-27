@@ -19,6 +19,8 @@ It grows with each thing a plugin can do.
 - [Providing profiles](#providing-profiles)
 - [Providing environments](#providing-environments)
 - [Connection hooks](#connection-hooks)
+- [Versions and other transports](#versions-and-other-transports)
+- [Advice for authors](#advice-for-authors)
 
 ## A first plugin
 
@@ -472,3 +474,43 @@ ssh keeps the first value of an option, so an option that the user typed wins.
 A hook sees the target host only: the name, the host name, the user, the port, the environment and the source.
 The user is the one that was typed (`user@host`), or the one saved for the host, or the one in `~/.ssh/config`.
 It never sees the other hosts, the ssh arguments of the user, the rc that sx sends, or the history.
+
+## Versions and other transports
+
+The message format has a version, and `v` is `1` today.
+In `hello`, sx lists the versions it knows in `protocols`, and the plugin picks one.
+If the plugin picks a version that sx does not know, sx stops the run.
+A later version of sx can know more versions, and it can keep the old ones.
+
+`transports` says how the lines travel.
+sx knows `stdio` only, which is stdin and stdout of a command.
+The messages do not depend on it, so a plugin that speaks over another transport later uses the same messages.
+
+## Advice for authors
+
+- **Keep stdout for messages.**
+  Write logs to stderr, because sx never reads stderr as messages.
+  Do not write to the terminal: the TUI owns it.
+- **Never write a secret to stderr or to a snippet.**
+  `sx plugin status` and the TUI show the first lines of stderr to the user.
+  The text of a snippet goes to every server that uses it.
+- **Make the content steady.**
+  Any change to a snippet, a profile or an environment needs a new approval from the user.
+  Do not put a date, a counter or a random value in them.
+  Sort the lists, so the same data gives the same text.
+- **Keep snippets small.**
+  The text of all the snippets of one plugin is at most 8 KiB, and it goes to the server on each connection that uses them.
+- **Answer fast.**
+  The default time for a request is 5 seconds, and `before_connect` has 10 seconds.
+  A plugin that needs a network call should keep its own cache, and answer from the cache when the call is slow.
+- **Answer every request type, and refuse what you do not know** with an `error` whose `code` is `unsupported`.
+  Offer only the capabilities that you use: the user must approve each one.
+- **Send back the hosts you got.**
+  The answer to `hosts` is the whole list. A plugin that only adds a host must send the old hosts too.
+- **Ask for the least.**
+  A hook sees only the target host.
+  Do not ask the user to approve a capability that your plugin does not need.
+- **Set `version` in `hello`.**
+  The user sees it when they approve the plugin.
+- **Test with `sx plugin status`.**
+  It shows an error with the reason and the first lines of stderr when the plugin fails.
