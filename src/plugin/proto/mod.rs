@@ -199,3 +199,6 @@ pub fn encode(id: u64, body: &Request) -> String {
 pub fn decode(line: &[u8]) -> Result<Frame<Reply>, String> {
     serde_json::from_slice::<Frame<Reply>>(line).map_err(|e| e.to_string())
 }
+
+#[cfg(test)]
+mod tests;

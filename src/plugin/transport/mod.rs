@@ -263,3 +263,6 @@ impl Transport for StdioTransport {
         result
     }
 }
+
+#[cfg(test)]
+mod tests;
