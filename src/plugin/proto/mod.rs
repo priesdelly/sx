@@ -32,6 +32,37 @@ pub const TRANSPORT_STDIO: &str = "stdio";
 /// A plugin that is a WebSocket server at a URL.
 pub const TRANSPORT_WEBSOCKET: &str = "websocket";
 
+/// How a message is written. The first message of a run, `hello` and its answer, is always JSON.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Encoding {
+    /// One JSON text. On stdio it is one line, and in a WebSocket it is a text frame.
+    #[default]
+    Json,
+    /// MessagePack, with the same names and values as the JSON. On stdio each message has a 4-byte
+    /// length (big endian) before it, and in a WebSocket it is a binary frame.
+    Msgpack,
+}
+
+/// The names of the encodings that sx offers in `hello`.
+pub const ENCODINGS: &[&str] = &["json", "msgpack"];
+
+impl Encoding {
+    pub fn name(self) -> &'static str {
+        match self {
+            Encoding::Json => "json",
+            Encoding::Msgpack => "msgpack",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Encoding> {
+        match name {
+            "json" => Some(Encoding::Json),
+            "msgpack" => Some(Encoding::Msgpack),
+            _ => None,
+        }
+    }
+}
+
 /// One message with its header. The body is flattened, so `type` and the body fields sit next to
 /// `v` and `id` in the same JSON object.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -47,7 +78,14 @@ pub struct Frame<T> {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Request {
     /// The first message of every run. Says which versions and transports sx knows.
-    Hello { sx_version: String, protocols: Vec<u32>, transports: Vec<String> },
+    Hello {
+        sx_version: String,
+        protocols: Vec<u32>,
+        transports: Vec<String>,
+        /// The encodings that sx knows. A plugin that does not name one uses `json`.
+        #[serde(default)]
+        encodings: Vec<String>,
+    },
     /// Sends the host list as it is now. The plugin answers with the list it wants.
     Hosts { hosts: Vec<HostItem> },
     /// Asks for the snippets of the plugin.
@@ -119,6 +157,10 @@ pub struct HelloReply {
     pub caps: Vec<String>,
     #[serde(default)]
     pub transports: Vec<String>,
+    /// The encoding that the plugin chose from the list of sx, for the messages after `hello`.
+    /// Without it the encoding is `json`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub encoding: Option<String>,
 }
 
 /// One snippet from a plugin. It is shell text, or vim, tmux, inputrc or prompt text: the name says
@@ -240,6 +282,22 @@ pub fn encode(id: u64, body: &Request) -> String {
 /// Reads one line from a plugin.
 pub fn decode(line: &[u8]) -> Result<Frame<Reply>, String> {
     serde_json::from_slice::<Frame<Reply>>(line).map_err(|e| e.to_string())
+}
+
+/// The request frame as bytes, without a newline and without a length.
+pub fn encode_bytes(encoding: Encoding, id: u64, body: &Request) -> Vec<u8> {
+    match encoding {
+        Encoding::Json => encode(id, body).into_bytes(),
+        Encoding::Msgpack => rmp_serde::to_vec_named(&Frame { v: PROTO_VERSION, id, body: body.clone() }).expect("a request is always MessagePack"),
+    }
+}
+
+/// Reads one message from a plugin.
+pub fn decode_bytes(encoding: Encoding, bytes: &[u8]) -> Result<Frame<Reply>, String> {
+    match encoding {
+        Encoding::Json => decode(bytes),
+        Encoding::Msgpack => rmp_serde::from_slice::<Frame<Reply>>(bytes).map_err(|e| e.to_string()),
+    }
 }
 
 #[cfg(test)]

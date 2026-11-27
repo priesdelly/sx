@@ -6,8 +6,8 @@ fn a_request_is_one_line_with_the_version_and_the_id() {
     assert_eq!(line, r#"{"v":1,"id":7,"type":"hosts","hosts":[]}"#);
     let one = HostItem { alias: "web1".into(), source: Some("config".into()), ..HostItem::default() };
     assert_eq!(encode(8, &Request::Hosts { hosts: vec![one] }), r#"{"v":1,"id":8,"type":"hosts","hosts":[{"alias":"web1","source":"config"}]}"#);
-    let hello = encode(1, &Request::Hello { sx_version: "0.6.0".into(), protocols: vec![1], transports: vec!["stdio".into()] });
-    assert_eq!(hello, r#"{"v":1,"id":1,"type":"hello","sx_version":"0.6.0","protocols":[1],"transports":["stdio"]}"#);
+    let hello = encode(1, &Request::Hello { sx_version: "0.6.0".into(), protocols: vec![1], transports: vec!["stdio".into()], encodings: vec!["json".into(), "msgpack".into()] });
+    assert_eq!(hello, r#"{"v":1,"id":1,"type":"hello","sx_version":"0.6.0","protocols":[1],"transports":["stdio"],"encodings":["json","msgpack"]}"#);
 }
 
 #[test]
@@ -19,7 +19,7 @@ fn a_reply_is_read_and_unknown_fields_are_ignored() {
         Frame {
             v: 1,
             id: 1,
-            body: Reply::Hello(HelloReply { protocol: 1, name: "inv".into(), version: String::new(), caps: vec![], transports: vec![] })
+            body: Reply::Hello(HelloReply { protocol: 1, name: "inv".into(), version: String::new(), caps: vec![], transports: vec![], encoding: None })
         }
     );
     let error = decode(br#"{"v":1,"id":2,"type":"error","code":"denied","message":"no"}"#).unwrap();
@@ -94,4 +94,43 @@ fn every_message_in_the_guide_is_one_that_sx_reads_or_writes() {
         let known = [as_request, as_reply].into_iter().flatten().any(|full| contains(&full, &shown));
         assert!(known, "no request or reply of sx has all the fields of this message:\n{text}");
     }
+}
+
+#[test]
+fn every_message_in_the_guide_survives_messagepack() {
+    use super::{Encoding, decode_bytes, encode_bytes};
+    let mut checked = 0;
+    for text in guide_messages() {
+        if let Ok(frame) = serde_json::from_str::<Frame<Request>>(&text) {
+            let bytes = encode_bytes(Encoding::Msgpack, frame.id, &frame.body);
+            let back = rmp_serde::from_slice::<Frame<Request>>(&bytes).unwrap_or_else(|e| panic!("{e}: {text}"));
+            assert_eq!(back, frame, "{text}");
+            checked += 1;
+        }
+        if let Ok(frame) = serde_json::from_str::<Frame<Reply>>(&text) {
+            let bytes = rmp_serde::to_vec_named(&frame).unwrap();
+            let back = decode_bytes(Encoding::Msgpack, &bytes).unwrap_or_else(|e| panic!("{e}: {text}"));
+            assert_eq!(back, frame, "{text}");
+            checked += 1;
+        }
+    }
+    assert!(checked >= 15, "the guide shows its messages: {checked}");
+}
+
+#[test]
+fn an_encoding_has_a_name_that_maps_back() {
+    use super::{ENCODINGS, Encoding};
+    assert_eq!(Encoding::default(), Encoding::Json);
+    for name in ENCODINGS {
+        assert_eq!(Encoding::from_name(name).unwrap().name(), *name);
+    }
+    assert_eq!(Encoding::from_name("xml"), None);
+}
+
+#[test]
+fn a_message_in_messagepack_with_bad_data_is_an_error_and_not_a_panic() {
+    use super::{Encoding, decode_bytes};
+    assert!(decode_bytes(Encoding::Msgpack, &[0xc1]).is_err());
+    assert!(decode_bytes(Encoding::Msgpack, &[]).is_err());
+    assert!(decode_bytes(Encoding::Msgpack, br#"{"v":1}"#).is_err());
 }

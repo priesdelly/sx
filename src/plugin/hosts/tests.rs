@@ -26,7 +26,7 @@ impl Transport for Script {
         }
         let Request::Hosts { hosts } = &requests[0] else { panic!("not a hosts request") };
         let (hosts, stop) = (self.work)(hosts.clone());
-        let hello = HelloReply { protocol: 1, name: "p".into(), version: String::new(), caps: vec![CAP.into()], transports: vec![] };
+        let hello = HelloReply { protocol: 1, name: "p".into(), version: String::new(), caps: vec![CAP.into()], transports: vec![], encoding: None };
         Ok(Exchange { hello, replies: vec![Reply::Hosts { hosts, stop }] })
     }
 
@@ -124,7 +124,7 @@ fn fetch_refuses_a_plugin_that_is_off_or_not_approved_for_hosts() {
 
 #[test]
 fn fetch_reports_an_error_a_failure_and_too_many_hosts() {
-    let hello = |caps: &[&str]| HelloReply { protocol: 1, name: "p".into(), version: String::new(), caps: caps.iter().map(|s| s.to_string()).collect(), transports: vec![] };
+    let hello = |caps: &[&str]| HelloReply { protocol: 1, name: "p".into(), version: String::new(), caps: caps.iter().map(|s| s.to_string()).collect(), transports: vec![], encoding: None };
     struct One(Exchange);
     impl Transport for One {
         fn exchange(&mut self, _: &[Request], _: Duration) -> Result<Exchange, PluginError> {

@@ -14,8 +14,8 @@ use tungstenite::protocol::WebSocketConfig;
 use tungstenite::stream::MaybeTlsStream;
 use tungstenite::{Connector, Message, WebSocket};
 
-use super::{Exchange, PluginError, Transport, accept_hello, hello_request, read_reply};
-use crate::plugin::proto::{self, MAX_LINE, Reply, Request, TRANSPORT_WEBSOCKET};
+use super::{Exchange, PluginError, Transport, accept_hello, chosen_encoding, hello_request, read_reply};
+use crate::plugin::proto::{self, Encoding, MAX_LINE, Reply, Request, TRANSPORT_WEBSOCKET};
 
 /// A plugin at a `ws://` or `wss://` address.
 pub struct WebSocketTransport {
@@ -128,32 +128,41 @@ impl WebSocketTransport {
         }
     }
 
-    fn send(socket: &mut Socket, deadline: Instant, id: u64, request: &Request) -> Result<(), PluginError> {
+    /// Sends a request: a text frame for JSON, and a binary frame for MessagePack.
+    fn send(socket: &mut Socket, deadline: Instant, id: u64, request: &Request, encoding: Encoding) -> Result<(), PluginError> {
         limit(socket, deadline)?;
-        socket.send(Message::text(proto::encode(id, request))).map_err(map_error)
+        let bytes = proto::encode_bytes(encoding, id, request);
+        let message = match encoding {
+            Encoding::Json => Message::text(String::from_utf8_lossy(&bytes).into_owned()),
+            Encoding::Msgpack => Message::binary(bytes),
+        };
+        socket.send(message).map_err(map_error)
     }
 
-    /// Reads the reply to the request with this id. A frame that is not text is an error.
-    fn receive(socket: &mut Socket, deadline: Instant, id: u64) -> Result<Reply, PluginError> {
+    /// Reads the reply to the request with this id. The kind of frame must be the one of the encoding.
+    fn receive(socket: &mut Socket, deadline: Instant, id: u64, encoding: Encoding) -> Result<Reply, PluginError> {
         loop {
             limit(socket, deadline)?;
-            match socket.read().map_err(map_error)? {
-                Message::Text(text) => return read_reply(text.as_bytes(), id),
-                Message::Binary(_) => return Err(PluginError::BadReply("a binary frame".into())),
-                Message::Close(_) => return Err(PluginError::Closed),
+            match (socket.read().map_err(map_error)?, encoding) {
+                (Message::Text(text), Encoding::Json) => return read_reply(encoding, text.as_bytes(), id),
+                (Message::Binary(bytes), Encoding::Msgpack) => return read_reply(encoding, &bytes, id),
+                (Message::Binary(_), Encoding::Json) => return Err(PluginError::BadReply("a binary frame".into())),
+                (Message::Text(_), Encoding::Msgpack) => return Err(PluginError::BadReply("a text frame".into())),
+                (Message::Close(_), _) => return Err(PluginError::Closed),
                 _ => {}
             }
         }
     }
 
     fn talk(&self, socket: &mut Socket, deadline: Instant, requests: &[Request]) -> Result<Exchange, PluginError> {
-        Self::send(socket, deadline, 1, &hello_request(TRANSPORT_WEBSOCKET))?;
-        let hello = accept_hello(Self::receive(socket, deadline, 1)?, self.expect_name.as_deref())?;
+        Self::send(socket, deadline, 1, &hello_request(TRANSPORT_WEBSOCKET), Encoding::Json)?;
+        let hello = accept_hello(Self::receive(socket, deadline, 1, Encoding::Json)?, self.expect_name.as_deref())?;
+        let encoding = chosen_encoding(&hello)?;
         let mut replies = Vec::with_capacity(requests.len());
         for (i, request) in requests.iter().enumerate() {
             let id = i as u64 + 2;
-            Self::send(socket, deadline, id, request)?;
-            replies.push(Self::receive(socket, deadline, id)?);
+            Self::send(socket, deadline, id, request, encoding)?;
+            replies.push(Self::receive(socket, deadline, id, encoding)?);
         }
         Ok(Exchange { hello, replies })
     }

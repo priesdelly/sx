@@ -14,7 +14,7 @@ impl Transport for Fake {
 }
 
 fn answers(caps: &[&str]) -> Fake {
-    let hello = HelloReply { protocol: 1, name: "inv".into(), version: "1.2".into(), caps: caps.iter().map(|s| s.to_string()).collect(), transports: vec![] };
+    let hello = HelloReply { protocol: 1, name: "inv".into(), version: "1.2".into(), caps: caps.iter().map(|s| s.to_string()).collect(), transports: vec![], encoding: None };
     Fake(Ok(Exchange { hello, replies: vec![] }))
 }
 

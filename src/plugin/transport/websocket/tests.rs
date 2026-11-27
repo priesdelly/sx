@@ -28,6 +28,10 @@ enum Behave {
     Binary,
     /// Answers hello with another name.
     OtherName,
+    /// Chooses MessagePack, and reads and answers with binary frames.
+    Msgpack,
+    /// Chooses MessagePack and then answers with a text frame.
+    MsgpackTextFrame,
 }
 
 struct Server {
@@ -53,12 +57,16 @@ fn serve(behave: Behave) -> Server {
             };
             let Ok(mut socket) = tungstenite::accept_hdr(stream, callback) else { continue };
             while let Ok(message) = socket.read() {
-                let Message::Text(text) = message else { continue };
-                let Ok(msg) = serde_json::from_str::<Value>(text.as_str()) else { continue };
+                let msg = match message {
+                    Message::Text(text) => serde_json::from_str::<Value>(text.as_str()).ok(),
+                    Message::Binary(bytes) => rmp_serde::from_slice::<Value>(&bytes).ok(),
+                    _ => None,
+                };
+                let Some(msg) = msg else { continue };
                 let id = msg["id"].as_u64().unwrap_or(0);
                 let reply_id = if behave == Behave::WrongId { id + 40 } else { id };
                 let body = match msg["type"].as_str().unwrap_or("") {
-                    "hello" => json!({"type": "hello", "protocol": 1, "name": if behave == Behave::OtherName { "other" } else { "socket" }, "version": "1.0.0", "caps": ["hosts", "snippets"], "transports": ["websocket"]}),
+                    "hello" => json!({"type": "hello", "protocol": 1, "name": if behave == Behave::OtherName { "other" } else { "socket" }, "version": "1.0.0", "caps": ["hosts", "snippets"], "transports": ["websocket"], "encoding": if matches!(behave, Behave::Msgpack | Behave::MsgpackTextFrame) { json!("msgpack") } else { Value::Null }}),
                     "hosts" => {
                         let mut list = msg["hosts"].as_array().cloned().unwrap_or_default();
                         list.push(json!({"alias": "ws1", "hostname": "10.9.9.9", "tags": ["socket"]}));
@@ -82,7 +90,12 @@ fn serve(behave: Behave) -> Server {
                 let mut body = body;
                 body["v"] = json!(1);
                 body["id"] = json!(reply_id);
-                if socket.send(Message::text(body.to_string())).is_err() {
+                if body["encoding"].is_null() {
+                    body.as_object_mut().unwrap().remove("encoding");
+                }
+                let binary = behave == Behave::Msgpack && msg["type"] != "hello";
+                let message = if binary { Message::binary(rmp_serde::to_vec_named(&body).unwrap()) } else { Message::text(body.to_string()) };
+                if socket.send(message).is_err() {
                     break;
                 }
             }
@@ -217,4 +230,22 @@ fn a_wss_client_that_meets_a_server_without_tls_gets_an_error_and_not_a_hang() {
     let err = plugin(&url).exchange(&[], Duration::from_secs(3)).unwrap_err();
     assert!(matches!(err, PluginError::Connect(_) | PluginError::Timeout | PluginError::Io(_)), "{err}");
     assert!(start.elapsed() < Duration::from_secs(8));
+}
+
+#[test]
+fn a_plugin_that_chose_messagepack_gets_binary_frames() {
+    let server = serve(Behave::Msgpack);
+    let input = HostItem { alias: "alpha".into(), port: Some(2200), ..HostItem::default() };
+    let run = plugin(&server.url).exchange(&[Request::Snippets {}, Request::Hosts { hosts: vec![input] }], SECS).unwrap();
+    assert_eq!(run.hello.encoding.as_deref(), Some("msgpack"));
+    let [Reply::Snippets { snippets }, Reply::Hosts { hosts, .. }] = run.replies.as_slice() else { panic!("{:?}", run.replies) };
+    assert_eq!(snippets[0].name, "hi");
+    assert_eq!((hosts[0].alias.as_str(), hosts[0].port), ("alpha", Some(2200)));
+}
+
+#[test]
+fn a_text_frame_after_the_plugin_chose_messagepack_is_an_error() {
+    let server = serve(Behave::MsgpackTextFrame);
+    let err = plugin(&server.url).exchange(&[Request::Snippets {}], SECS).unwrap_err();
+    assert!(matches!(&err, PluginError::BadReply(m) if m.contains("text frame")), "{err}");
 }

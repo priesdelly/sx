@@ -16,7 +16,7 @@ struct Fixed {
 impl Transport for Fixed {
     fn exchange(&mut self, requests: &[Request], _: Duration) -> Result<Exchange, PluginError> {
         self.asked.borrow_mut().extend(requests.iter().cloned());
-        let hello = HelloReply { protocol: 1, name: "p".into(), version: String::new(), caps: self.caps.clone(), transports: vec![] };
+        let hello = HelloReply { protocol: 1, name: "p".into(), version: String::new(), caps: self.caps.clone(), transports: vec![], encoding: None };
         self.answer.clone().map(|r| Exchange { hello, replies: vec![r] })
     }
 }

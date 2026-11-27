@@ -193,3 +193,42 @@ fn a_plugin_with_another_name_than_the_approved_one_is_refused() {
     assert!(same.exchange(&[], SECS).is_ok());
     assert!(mock("other_name").exchange(&[], SECS).is_ok(), "a plugin with nothing approved yet is not checked");
 }
+
+#[test]
+fn a_plugin_that_chose_messagepack_gets_messages_with_a_length() {
+    let mut plugin = mock("msgpack");
+    let input = HostItem { alias: "alpha".into(), hostname: Some("10.0.0.1".into()), port: Some(2200), tags: vec!["t".into()], ..HostItem::default() };
+    let run = plugin.exchange(&[Request::Snippets {}, Request::Hosts { hosts: vec![input] }, Request::Snippets {}], SECS).unwrap();
+    assert_eq!(run.hello.encoding.as_deref(), Some("msgpack"));
+    let [Reply::Snippets { snippets }, Reply::Hosts { hosts, .. }, Reply::Snippets { .. }] = run.replies.as_slice() else { panic!("{:?}", run.replies) };
+    assert_eq!(snippets.len(), 2);
+    assert_eq!((hosts[0].alias.as_str(), hosts[0].port, hosts[0].tags.as_slice()), ("alpha", Some(2200), ["t".to_string()].as_slice()));
+    assert_eq!(hosts[1].alias, "web1");
+}
+
+#[test]
+fn a_plugin_that_stays_running_keeps_the_encoding_it_chose() {
+    let mut plugin = persistent("persistent_msgpack", "binary");
+    let first = served(&plugin.exchange(&[Request::Snippets {}], SECS).unwrap());
+    let second = served(&plugin.exchange(&[Request::Snippets {}], SECS).unwrap());
+    assert_eq!(first.0, second.0, "one process");
+    assert_eq!((first.1, second.1), (1, 2));
+    super::stop("binary");
+}
+
+#[test]
+fn an_encoding_that_sx_did_not_offer_is_refused() {
+    let err = mock("bad_encoding").exchange(&[], SECS).unwrap_err();
+    assert!(matches!(&err, PluginError::BadReply(m) if m.contains("xml") && m.contains("json, msgpack")), "{err}");
+}
+
+#[test]
+fn a_message_with_too_long_a_length_stops_the_run() {
+    assert_eq!(mock("msgpack_huge").exchange(&[Request::Snippets {}], SECS).unwrap_err(), PluginError::LineTooLong);
+}
+
+#[test]
+fn a_plugin_that_names_no_encoding_uses_json() {
+    let run = mock("ok").exchange(&[Request::Snippets {}], SECS).unwrap();
+    assert_eq!(run.hello.encoding, None);
+}

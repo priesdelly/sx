@@ -22,6 +22,7 @@ It grows with each thing a plugin can do.
 - [Staying running](#staying-running)
 - [A plugin at a URL](#a-plugin-at-a-url)
 - [Versions and other transports](#versions-and-other-transports)
+- [Encodings](#encodings)
 - [Advice for authors](#advice-for-authors)
 
 ## A first plugin
@@ -87,7 +88,8 @@ sx always sends `hello` first.
   "type": "hello",
   "sx_version": "0.6.0",
   "protocols": [1],
-  "transports": ["stdio"]
+  "transports": ["stdio"],
+  "encodings": ["json", "msgpack"]
 }
 ```
 
@@ -108,6 +110,7 @@ The plugin answers with the same `id`.
 
 - `protocol` is the version that the plugin chose from `protocols`. If sx does not know it, the run stops.
 - `name` and `version` say what the plugin is.
+- `encoding` is the encoding of the messages after `hello`. It is optional, and the default is `json` (see [Encodings](#encodings)).
 - `caps` lists what the plugin can do.
   The user approves them.
 
@@ -693,6 +696,41 @@ A later version of sx can know more versions, and it can keep the old ones.
 sx knows `stdio`, which is stdin and stdout of a command, and `websocket`, which is text frames at a URL.
 The user's config decides which one sx uses, and sx names it in its `hello`.
 The messages do not depend on it, so a plugin uses the same messages over both.
+
+## Encodings
+
+The messages are JSON by default, and every example in this guide is JSON.
+A plugin can choose MessagePack for the messages after `hello`, for example when its language has a fast MessagePack library or when it sends large host lists.
+A plugin that wants JSON does nothing.
+
+- `hello` and its answer are always JSON.
+  In `hello`, sx lists the encodings that it knows in `encodings`: `json` and `msgpack`.
+- The plugin names its choice in the field `encoding` of its answer to `hello`.
+  Without the field, the encoding is `json`.
+  A name that sx did not offer stops the run.
+
+```json
+{
+  "v": 1,
+  "id": 1,
+  "type": "hello",
+  "protocol": 1,
+  "name": "inventory",
+  "version": "1.2.0",
+  "caps": ["hosts"],
+  "transports": ["stdio"],
+  "encoding": "msgpack"
+}
+```
+
+- A MessagePack message has the same fields and values as the JSON message, with `v`, `id` and `type`.
+  Write each message as a map with the field names, and not as an array.
+- On stdio, each MessagePack message has its length before it: 4 bytes, big endian, the number of bytes of the message.
+  There is no newline.
+  A message can have 4 MiB at most.
+- In a WebSocket, a MessagePack message is one binary frame.
+  A text frame after the plugin chose MessagePack is an error, and so is a binary frame when the encoding is JSON.
+- A plugin that stays running keeps the encoding for all the later requests.
 
 ## Advice for authors
 

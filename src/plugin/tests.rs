@@ -11,12 +11,42 @@ fn mock_child() {
 
     use serde_json::{Value, json};
 
+    // After hello, a plugin in a `msgpack` mode reads and writes MessagePack with a 4-byte length.
+    static BINARY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    fn binary() -> bool {
+        BINARY.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
     fn reply(id: u64, mut body: Value) {
         body["v"] = json!(1);
         body["id"] = json!(id);
         let mut out = std::io::stdout().lock();
-        let _ = writeln!(out, "{body}");
+        if binary() {
+            let bytes = rmp_serde::to_vec_named(&body).unwrap();
+            let _ = out.write_all(&(bytes.len() as u32).to_be_bytes());
+            let _ = out.write_all(&bytes);
+        } else {
+            let _ = writeln!(out, "{body}");
+        }
         let _ = out.flush();
+    }
+    fn next_message(input: &mut impl BufRead) -> Option<Value> {
+        loop {
+            if binary() {
+                let mut length = [0u8; 4];
+                input.read_exact(&mut length).ok()?;
+                let mut body = vec![0u8; u32::from_be_bytes(length) as usize];
+                input.read_exact(&mut body).ok()?;
+                return rmp_serde::from_slice(&body).ok();
+            }
+            let mut line = String::new();
+            if input.read_line(&mut line).ok()? == 0 {
+                return None;
+            }
+            if let Ok(msg) = serde_json::from_str(&line) {
+                return Some(msg);
+            }
+        }
     }
     fn hello(id: u64, protocol: u64, name: &str, version: &str) {
         let mode = std::env::var("SX_MOCK_PLUGIN").unwrap_or_default();
@@ -25,7 +55,17 @@ fn mock_child() {
             caps.push("session.persistent");
         }
         let name = if mode == "other_name" { "other" } else { name };
-        reply(id, json!({"type": "hello", "protocol": protocol, "name": name, "version": version, "caps": caps, "transports": ["stdio"]}));
+        let mut body = json!({"type": "hello", "protocol": protocol, "name": name, "version": version, "caps": caps, "transports": ["stdio"]});
+        if mode == "bad_encoding" {
+            body["encoding"] = json!("xml");
+        }
+        if mode.contains("msgpack") {
+            body["encoding"] = json!("msgpack");
+        }
+        reply(id, body);
+        if mode.contains("msgpack") {
+            BINARY.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
     }
 
     let Ok(mode) = std::env::var("SX_MOCK_PLUGIN") else { return };
@@ -37,8 +77,8 @@ fn mock_child() {
         _ => {}
     }
     let mut served = 0;
-    for line in std::io::stdin().lock().lines().map_while(Result::ok) {
-        let Ok(msg) = serde_json::from_str::<Value>(&line) else { continue };
+    let mut input = std::io::stdin().lock();
+    while let Some(msg) = next_message(&mut input) {
         let id = msg["id"].as_u64().unwrap_or(0);
         match (msg["type"].as_str().unwrap_or(""), mode.as_str()) {
             ("hello", "bad_version") => hello(id, 99, "mock", "0.1.0"),
@@ -110,7 +150,13 @@ fn mock_child() {
                 };
                 reply(id, json!({"type": "profiles", "profiles": list}));
             }
-            ("snippets", "persistent" | "persistent_once" | "persistent_hang") => {
+            ("snippets", "msgpack_huge") => {
+                // A length that is over the limit.
+                let mut out = std::io::stdout().lock();
+                let _ = out.write_all(&u32::MAX.to_be_bytes());
+                let _ = out.flush();
+            }
+            ("snippets", "persistent" | "persistent_once" | "persistent_hang" | "persistent_msgpack") => {
                 // The content tells which process answered and how many requests it has served.
                 served += 1;
                 if mode == "persistent_hang" && served > 1 {

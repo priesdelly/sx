@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 
 pub mod websocket;
 
-use super::proto::{self, CAP_PERSISTENT, ErrorCode, HelloReply, MAX_LINE, MAX_STDERR, PROTO_VERSION, PROTOCOLS, Reply, Request, TRANSPORT_STDIO};
+use super::proto::{self, CAP_PERSISTENT, ENCODINGS, Encoding, ErrorCode, HelloReply, MAX_LINE, MAX_STDERR, PROTO_VERSION, PROTOCOLS, Reply, Request, TRANSPORT_STDIO};
 
 /// Why a run with a plugin failed.
 #[derive(Debug, Clone, PartialEq)]
@@ -135,31 +135,71 @@ enum Ev {
     Fail(String),
 }
 
-/// Sends the lines of `out` on the channel, one event for each. A blank line is skipped.
-fn read_lines(out: impl Read, tx: Sender<Ev>) {
-    let mut reader = BufReader::new(out);
+/// Reads one line. A blank line is skipped.
+fn read_line(reader: &mut BufReader<impl Read>) -> Ev {
     loop {
         let mut buf = Vec::new();
         match reader.by_ref().take(MAX_LINE as u64 + 1).read_until(b'\n', &mut buf) {
-            Ok(0) => {
-                let _ = tx.send(Ev::Eof);
-                return;
-            }
+            Ok(0) => return Ev::Eof,
             Ok(_) => {
                 if buf.len() > MAX_LINE && buf.last() != Some(&b'\n') {
-                    let _ = tx.send(Ev::TooLong);
-                    return;
+                    return Ev::TooLong;
                 }
                 while matches!(buf.last(), Some(b'\n' | b'\r')) {
                     buf.pop();
                 }
-                if !buf.is_empty() && tx.send(Ev::Line(buf)).is_err() {
-                    return;
+                if !buf.is_empty() {
+                    return Ev::Line(buf);
                 }
             }
-            Err(e) => {
-                let _ = tx.send(Ev::Fail(e.to_string()));
-                return;
+            Err(e) => return Ev::Fail(e.to_string()),
+        }
+    }
+}
+
+/// Reads one message that has its length (4 bytes, big endian) before it.
+fn read_prefixed(reader: &mut BufReader<impl Read>) -> Ev {
+    let mut length = [0u8; 4];
+    match reader.read_exact(&mut length) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => return Ev::Eof,
+        Err(e) => return Ev::Fail(e.to_string()),
+    }
+    let length = u32::from_be_bytes(length) as usize;
+    if length > MAX_LINE {
+        return Ev::TooLong;
+    }
+    let mut body = vec![0u8; length];
+    match reader.read_exact(&mut body) {
+        Ok(()) => Ev::Line(body),
+        Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => Ev::Eof,
+        Err(e) => Ev::Fail(e.to_string()),
+    }
+}
+
+/// Sends the messages of `out` on the channel, one event for each.
+///
+/// The messages are lines until the plugin has answered hello. The reader then waits to learn the
+/// encoding that the plugin chose, and goes on with lines or with messages that have a length.
+fn read_frames(out: impl Read, tx: Sender<Ev>, encoding_rx: Receiver<Encoding>) {
+    let mut reader = BufReader::new(out);
+    let mut encoding = Encoding::Json;
+    let mut hello_seen = false;
+    loop {
+        let event = match encoding {
+            Encoding::Json => read_line(&mut reader),
+            Encoding::Msgpack => read_prefixed(&mut reader),
+        };
+        let is_hello = !hello_seen && matches!(&event, Ev::Line(bytes) if bytes.first() == Some(&b'{'));
+        let last = !matches!(event, Ev::Line(_));
+        if tx.send(event).is_err() || last {
+            return;
+        }
+        if is_hello {
+            hello_seen = true;
+            match encoding_rx.recv() {
+                Ok(chosen) => encoding = chosen,
+                Err(_) => return,
             }
         }
     }
@@ -183,17 +223,23 @@ fn drain_stderr(mut err: impl Read, sink: Arc<Mutex<Vec<u8>>>, done: Sender<()>)
 ///
 /// With `skip_noise`, lines that do not start with `{` are skipped. That is for the first reply:
 /// a command that is run through `ssh` or a login shell can print a banner before the plugin starts.
-fn call(stdin: &mut ChildStdin, rx: &Receiver<Ev>, deadline: Instant, id: u64, request: &Request, skip_noise: bool) -> Result<Reply, PluginError> {
-    let mut line = proto::encode(id, request);
-    line.push('\n');
-    stdin.write_all(line.as_bytes()).and_then(|()| stdin.flush()).map_err(|e| PluginError::Io(e.to_string()))?;
+fn call(stdin: &mut ChildStdin, rx: &Receiver<Ev>, deadline: Instant, id: u64, request: &Request, encoding: Encoding, skip_noise: bool) -> Result<Reply, PluginError> {
+    let mut out = proto::encode_bytes(encoding, id, request);
+    match encoding {
+        Encoding::Json => out.push(b'\n'),
+        Encoding::Msgpack => {
+            let length = u32::try_from(out.len()).map_err(|_| PluginError::Io("the request is too long".into()))?;
+            out.splice(0..0, length.to_be_bytes());
+        }
+    }
+    stdin.write_all(&out).and_then(|()| stdin.flush()).map_err(|e| PluginError::Io(e.to_string()))?;
     loop {
         let event = rx.recv_timeout(deadline.saturating_duration_since(Instant::now()));
         if skip_noise && matches!(&event, Ok(Ev::Line(bytes)) if bytes.first() != Some(&b'{')) {
             continue;
         }
         return match event {
-        Ok(Ev::Line(bytes)) => read_reply(&bytes, id),
+        Ok(Ev::Line(bytes)) => read_reply(encoding, &bytes, id),
         Ok(Ev::TooLong) => Err(PluginError::LineTooLong),
         Ok(Ev::Eof) | Err(RecvTimeoutError::Disconnected) => Err(PluginError::Closed),
         Ok(Ev::Fail(e)) => Err(PluginError::Io(e)),
@@ -203,8 +249,8 @@ fn call(stdin: &mut ChildStdin, rx: &Receiver<Ev>, deadline: Instant, id: u64, r
 }
 
 /// Reads one reply. Its version and its id must be right.
-fn read_reply(bytes: &[u8], id: u64) -> Result<Reply, PluginError> {
-    let frame = proto::decode(bytes).map_err(PluginError::BadReply)?;
+fn read_reply(encoding: Encoding, bytes: &[u8], id: u64) -> Result<Reply, PluginError> {
+    let frame = proto::decode_bytes(encoding, bytes).map_err(PluginError::BadReply)?;
     if frame.v != PROTO_VERSION {
         return Err(PluginError::BadReply(format!("message version {}", frame.v)));
     }
@@ -216,7 +262,20 @@ fn read_reply(bytes: &[u8], id: u64) -> Result<Reply, PluginError> {
 
 /// The first message of a run.
 fn hello_request(transport: &str) -> Request {
-    Request::Hello { sx_version: env!("CARGO_PKG_VERSION").to_string(), protocols: PROTOCOLS.to_vec(), transports: vec![transport.to_string()] }
+    Request::Hello {
+        sx_version: env!("CARGO_PKG_VERSION").to_string(),
+        protocols: PROTOCOLS.to_vec(),
+        transports: vec![transport.to_string()],
+        encodings: ENCODINGS.iter().map(|e| e.to_string()).collect(),
+    }
+}
+
+/// The encoding that the plugin chose for the messages after hello. Without a choice it is JSON.
+fn chosen_encoding(hello: &HelloReply) -> Result<Encoding, PluginError> {
+    match hello.encoding.as_deref() {
+        None => Ok(Encoding::Json),
+        Some(name) => Encoding::from_name(name).ok_or_else(|| PluginError::BadReply(format!("the plugin chose the encoding {name}, and sx offered {}", ENCODINGS.join(", ")))),
+    }
 }
 
 /// Checks the answer to hello. `expect` is the name that the user approved: another name is an error.
@@ -245,6 +304,10 @@ struct Session {
     /// Tells that the reader of stderr has ended.
     drained: Receiver<()>,
     hello: Option<HelloReply>,
+    /// The encoding of the messages after hello.
+    encoding: Encoding,
+    /// Tells the reader of stdout which encoding the plugin chose.
+    encoding_tx: Sender<Encoding>,
     /// The id of the next request.
     next_id: u64,
 }
@@ -266,18 +329,22 @@ impl Session {
             return Err(PluginError::Spawn("no pipes".into()));
         };
         let (tx, rx) = mpsc::channel();
-        std::thread::spawn(move || read_lines(stdout, tx));
+        let (encoding_tx, encoding_rx) = mpsc::channel();
+        std::thread::spawn(move || read_frames(stdout, tx, encoding_rx));
         let kept = Arc::new(Mutex::new(Vec::new()));
         let sink = Arc::clone(&kept);
         let (done, drained) = mpsc::channel();
         std::thread::spawn(move || drain_stderr(stderr, sink, done));
-        Ok(Session { child, stdin, rx, kept, drained, hello: None, next_id: 2 })
+        Ok(Session { child, stdin, rx, kept, drained, hello: None, encoding: Encoding::Json, encoding_tx, next_id: 2 })
     }
 
     /// Says hello. `expect` is the name that the user approved: another name is an error.
     fn handshake(&mut self, deadline: Instant, expect: Option<&str>) -> Result<(), PluginError> {
-        let reply = call(&mut self.stdin, &self.rx, deadline, 1, &hello_request(TRANSPORT_STDIO), true)?;
-        self.hello = Some(accept_hello(reply, expect)?);
+        let reply = call(&mut self.stdin, &self.rx, deadline, 1, &hello_request(TRANSPORT_STDIO), Encoding::Json, true)?;
+        let hello = accept_hello(reply, expect)?;
+        self.encoding = chosen_encoding(&hello)?;
+        let _ = self.encoding_tx.send(self.encoding);
+        self.hello = Some(hello);
         Ok(())
     }
 
@@ -287,7 +354,7 @@ impl Session {
         for request in requests {
             let id = self.next_id;
             self.next_id += 1;
-            replies.push(call(&mut self.stdin, &self.rx, deadline, id, request, false)?);
+            replies.push(call(&mut self.stdin, &self.rx, deadline, id, request, self.encoding, false)?);
         }
         Ok(replies)
     }
