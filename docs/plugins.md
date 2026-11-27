@@ -263,7 +263,7 @@ They show on the Snippets page and on the Profiles page, and the user adds them 
 sx sends only the snippets that a profile or a host lists.
 To change a snippet, the user copies it. The copy is a snippet of the user, and sx does not change it again.
 
-sx keeps the approved snippets in `plugins/snippets.json` in its config directory.
+sx keeps the approved snippets in `plugins/content.json` in its config directory.
 It does not ask the plugin when it connects, and it does not write to `snippets/`.
 The plugin is asked at `sx plugin enable` and at `sx plugin refresh`.
 If it then gives other text, sx keeps the approved text and marks the plugin as changed.

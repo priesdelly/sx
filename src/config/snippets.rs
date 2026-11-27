@@ -70,7 +70,7 @@ pub fn list_snippets(dir: &Path) -> Vec<String> {
             }
         })
         .collect();
-    names.extend(crate::plugin::snippets::names(dir));
+    names.extend(crate::plugin::content::names(dir));
     names.sort();
     names
 }
@@ -83,7 +83,7 @@ pub fn snippet_plugin(name: &str) -> Option<&str> {
 
 pub fn read_snippet(dir: &Path, name: &str) -> io::Result<String> {
     if snippet_plugin(name).is_some() {
-        return crate::plugin::snippets::read(dir, name).ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "the plugin snippet is not there"));
+        return crate::plugin::content::read(dir, name).ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "the plugin snippet is not there"));
     }
     fs::read_to_string(snippets_dir(dir).join(snippet_file(name)))
 }

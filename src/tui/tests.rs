@@ -3196,7 +3196,7 @@ fn set_hosts_keeps_the_hosts_that_were_used_before() {
 fn with_plugin_snippet() -> (tempfile::TempDir, App) {
     let (t, mut app) = app();
     let item = crate::plugin::proto::SnippetItem { name: "deploy".into(), content: "echo from-the-plugin\n".into() };
-    crate::plugin::snippets::store(&app.dir, "inv", vec![item]).unwrap();
+    crate::plugin::content::store(&app.dir, "inv", crate::plugin::content::Content { snippets: vec![item] }).unwrap();
     app.reload_snippets(Some("inv/deploy"));
     app.switch_tab(Tab::Snippets);
     (t, app)

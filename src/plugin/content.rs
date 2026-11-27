@@ -1,8 +1,8 @@
-//! Snippets from plugins.
+//! The content that plugins give and the user approved.
 //!
-//! A plugin snippet is read-only text that goes to the server like a snippet of the user. Its name is
+//! Today that is snippets. A plugin snippet is read-only text that goes to the server like a snippet of the user. Its name is
 //! `<plugin>/<snippet>`, so it never clashes with a file of the user. sx keeps the approved text in
-//! `plugins/snippets.json` in the config directory, and never writes it to `snippets/`.
+//! `plugins/content.json` in the config directory, and never writes it to `snippets/`.
 //!
 //! The user approves the text when they enable the plugin. sx asks the plugin again at a refresh. If
 //! the text is not the one that the user approved, sx keeps the approved text and marks the plugin as
@@ -28,11 +28,25 @@ pub const MAX_SNIPPETS: usize = 500;
 /// rc is small.
 pub const MAX_BYTES: usize = 8 * 1024;
 
-/// The snippets that the user approved for one plugin.
+/// What one plugin gives. The user approves all of it with one hash.
+#[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq)]
+pub struct Content {
+    #[serde(default)]
+    pub snippets: Vec<SnippetItem>,
+}
+
+impl Content {
+    pub fn is_empty(&self) -> bool {
+        self.snippets.is_empty()
+    }
+}
+
+/// The content that the user approved for one plugin.
 #[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq)]
 pub struct Entry {
-    pub items: Vec<SnippetItem>,
-    /// The plugin gave other text at the last refresh. The text in `items` stays in use.
+    #[serde(flatten)]
+    pub content: Content,
+    /// The plugin gave other content at the last refresh. The content in the entry stays in use.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub changed: bool,
 }
@@ -40,12 +54,12 @@ pub struct Entry {
 pub type Cache = BTreeMap<String, Entry>;
 
 fn cache_path(dir: &Path) -> PathBuf {
-    dir.join("plugins").join("snippets.json")
+    dir.join("plugins").join("content.json")
 }
 
-/// The hash of the snippets, as the approval stores it.
-pub fn hash(items: &[SnippetItem]) -> String {
-    let all: Vec<Item<'_>> = items.iter().map(|s| Item { kind: "snippet", name: &s.name, content: &s.content }).collect();
+/// The hash of the content, as the approval stores it.
+pub fn hash(content: &Content) -> String {
+    let all: Vec<Item<'_>> = content.snippets.iter().map(|s| Item { kind: "snippet", name: &s.name, content: &s.content }).collect();
     trust::content_hash(&all)
 }
 
@@ -54,9 +68,15 @@ pub fn size(items: &[SnippetItem]) -> usize {
     items.iter().map(|s| s.content.len()).sum()
 }
 
-/// Asks the plugin for its snippets. The plugin gets no approval check here, because the user needs
-/// the text to decide. Every name must be valid and appear once.
-pub fn fetch(spec: &PluginSpec, transport: &mut dyn Transport) -> Result<Vec<SnippetItem>, String> {
+/// Asks the plugin for what it gives in `caps`. The plugin gets no approval check here, because the
+/// user needs the content to decide.
+pub fn fetch(spec: &PluginSpec, transport: &mut dyn Transport, caps: &[String]) -> Result<Content, String> {
+    let snippets = if caps.iter().any(|c| c == CAP) { fetch_snippets(spec, transport)? } else { Vec::new() };
+    Ok(Content { snippets })
+}
+
+/// Every name must be valid and appear once.
+fn fetch_snippets(spec: &PluginSpec, transport: &mut dyn Transport) -> Result<Vec<SnippetItem>, String> {
     let run = transport.exchange(&[Request::Snippets {}], spec.timeout()).map_err(|e| e.to_string())?;
     if !run.hello.caps.iter().any(|c| c == CAP) {
         return Err("the plugin does not offer snippets".into());
@@ -91,7 +111,7 @@ pub fn load(dir: &Path) -> Cache {
     let Ok(mut cache) = serde_json::from_str::<Cache>(&text) else { return Cache::new() };
     cache.retain(|plugin, _| check_name(plugin).is_ok());
     for entry in cache.values_mut() {
-        entry.items.retain(|s| crate::config::is_valid_name(&s.name));
+        entry.content.snippets.retain(|s| crate::config::is_valid_name(&s.name));
     }
     cache
 }
@@ -102,13 +122,13 @@ pub fn save(dir: &Path, cache: &Cache) -> std::io::Result<()> {
     write_atomic(&cache_path(dir), text.as_bytes())
 }
 
-/// Keeps the snippets that the user approved for a plugin. An empty list removes the entry.
-pub fn store(dir: &Path, plugin: &str, items: Vec<SnippetItem>) -> std::io::Result<()> {
+/// Keeps the content that the user approved for a plugin. Nothing removes the entry.
+pub fn store(dir: &Path, plugin: &str, content: Content) -> std::io::Result<()> {
     let mut cache = load(dir);
-    if items.is_empty() {
+    if content.is_empty() {
         cache.remove(plugin);
     } else {
-        cache.insert(plugin.to_string(), Entry { items, changed: false });
+        cache.insert(plugin.to_string(), Entry { content, changed: false });
     }
     save(dir, &cache)
 }
@@ -123,13 +143,13 @@ pub fn forget(dir: &Path, plugin: &str) {
 
 /// The names of the approved snippets, as `<plugin>/<snippet>`.
 pub fn names(dir: &Path) -> Vec<String> {
-    load(dir).into_iter().flat_map(|(plugin, e)| e.items.into_iter().map(move |s| format!("{plugin}/{}", s.name))).collect()
+    load(dir).into_iter().flat_map(|(plugin, e)| e.content.snippets.into_iter().map(move |s| format!("{plugin}/{}", s.name))).collect()
 }
 
 /// The text of one approved snippet, by its name `<plugin>/<snippet>`.
 pub fn read(dir: &Path, name: &str) -> Option<String> {
     let (plugin, snippet) = name.split_once('/')?;
-    load(dir).remove(plugin)?.items.into_iter().find(|s| s.name == snippet).map(|s| s.content)
+    load(dir).remove(plugin)?.content.snippets.into_iter().find(|s| s.name == snippet).map(|s| s.content)
 }
 
 /// What a refresh found for one plugin.
@@ -153,12 +173,12 @@ pub fn refresh_with(cfg: &Config, dir: &Path, make: &mut dyn FnMut(&str, &Plugin
         if !spec.enabled || !spec.caps.iter().any(|c| c == CAP) {
             continue;
         }
-        let result = fetch(spec, &mut *make(name, spec)).map(|items| {
-            let changed = hash(&items) != spec.approved_hash;
+        let result = fetch(spec, &mut *make(name, spec), &spec.caps).map(|content| {
+            let changed = hash(&content) != spec.approved_hash;
             if let Some(entry) = cache.get_mut(name) {
                 entry.changed = changed;
             }
-            Found { count: items.len(), bytes: size(&items), changed }
+            Found { count: content.snippets.len(), bytes: size(&content.snippets), changed }
         });
         out.push((name.to_string(), result));
     }
