@@ -102,6 +102,7 @@ so do not put secrets in snippets.
 - [Snippets page](#snippets-page)
 - [Profiles page](#profiles-page)
 - [Envs page](#envs-page)
+- [Plugins page](#plugins-page)
 
 ### Navigation
 
@@ -191,6 +192,29 @@ The host name patterns of an environment suggest its tag in the host list.
 - `Ctrl-Y` copies the selected environment.
 - `Ctrl-R` renames it.
 - `Ctrl-D` deletes it.
+
+### Plugins page
+
+The Plugins page lists the plugins in the order they run.
+A row shows if the plugin is on, off or changed, the capabilities you approved, and its command.
+A plugin is changed when it gives other content than you approved.
+The detail box under the list shows what the plugin gave at the last refresh.
+
+#### Keys
+
+- `Space` turns the selected plugin on or off, and so does a double click.
+  To turn one on, sx starts the plugin and shows what it can do and what it gives.
+  `y` allows it, `Up` and `Down` scroll the text, and any other key cancels.
+  On a changed plugin, `Space` shows the new content for you to approve.
+- `Shift-Up` and `Shift-Down` move the plugin in the order.
+- `Ctrl-N` adds a plugin: type its name, then its command, separated by spaces.
+  The plugin is off until you turn it on.
+  For an argument with a space in it, use `sx plugin add`.
+- `Ctrl-D` removes the plugin.
+- `Ctrl-R` asks the plugins that are on for their hosts and their content now.
+
+sx waits for the plugin while it shows the review, so a slow plugin makes the page wait.
+sx asks the plugins for their hosts and content in the background when the TUI starts.
 
 ## Configurations
 
@@ -479,6 +503,7 @@ sx plugin disable <name>                   # turn it off and forget what you app
 sx plugin remove <name>                    # delete it
 ```
 
+The Plugins page of the TUI does the same.
 A plugin is off until you turn it on.
 `enable` asks you first, and `--yes` skips the question.
 sx uses only what you approved.

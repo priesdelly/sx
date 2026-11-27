@@ -435,9 +435,11 @@ fn tab_key_cycles_tabs() {
     key(&mut app, KeyCode::Tab);
     assert_eq!(app.tab, Tab::Envs);
     key(&mut app, KeyCode::Tab);
+    assert_eq!(app.tab, Tab::Plugins);
+    key(&mut app, KeyCode::Tab);
     assert_eq!(app.tab, Tab::Hosts);
     key(&mut app, KeyCode::BackTab);
-    assert_eq!(app.tab, Tab::Envs);
+    assert_eq!(app.tab, Tab::Plugins);
 }
 
 #[test]
@@ -3273,4 +3275,183 @@ fn the_tags_and_meta_of_the_selected_host_show_in_one_line_and_add_no_column() {
     assert!(!render(&mut app).contains("database"), "a host with no tags shows an empty line");
     let header = |s: &str| s.lines().find(|l| l.contains("source")).unwrap_or_default().to_string();
     assert_eq!(header(&plain), header(&first), "the columns are the same");
+}
+
+/// The Plugins tab with a plugin called `mock` that is off. The mock plugin stands for every plugin.
+fn with_plugins() -> (tempfile::TempDir, App) {
+    let (t, mut app) = app();
+    app.plug_mock = Some("ok".into());
+    app.switch_tab(Tab::Plugins);
+    for name in ["mock", "other"] {
+        ctrl(&mut app, 'n');
+        typed(&mut app, &format!("{name} some-command --flag"));
+        key(&mut app, KeyCode::Enter);
+    }
+    app.plug_state.select(Some(0));
+    (t, app)
+}
+
+#[test]
+fn the_plugins_tab_starts_empty_and_a_plugin_is_added_off() {
+    let (_t, mut app) = app();
+    app.switch_tab(Tab::Plugins);
+    let screen = render(&mut app);
+    assert!(screen.contains("No plugins yet"), "{screen}");
+    ctrl(&mut app, 'n');
+    typed(&mut app, "mock some-command --flag");
+    key(&mut app, KeyCode::Enter);
+    assert_eq!(app.cfg.plugins["mock"].command, ["some-command", "--flag"]);
+    assert!(!app.cfg.plugins["mock"].enabled);
+    let screen = render(&mut app);
+    assert!(screen.contains("mock") && screen.contains("off") && screen.contains("some-command --flag"), "{screen}");
+    assert!(screen.contains("nothing: it is off"), "{screen}");
+    let saved = config::Config::load(&app.dir).unwrap();
+    assert!(saved.plugins.contains_key("mock"), "it is saved");
+    ctrl(&mut app, 'n');
+    typed(&mut app, "mock again");
+    key(&mut app, KeyCode::Enter);
+    assert!(app.shown_status().is_some_and(|(m, bad)| *bad && m.contains("exists")));
+    ctrl(&mut app, 'n');
+    key(&mut app, KeyCode::Enter);
+    assert!(app.shown_status().is_some_and(|(_, bad)| *bad), "an empty line is an error");
+}
+
+#[test]
+fn space_shows_the_review_and_y_turns_the_plugin_on() {
+    let (_t, mut app) = with_plugins();
+    key(&mut app, KeyCode::Char(' '));
+    assert!(matches!(app.mode, Mode::Confirm(Pending::Enable(_))));
+    let screen = render(&mut app);
+    assert!(screen.contains("Allow mock?") && screen.contains("mock/aliases") && screen.contains("content hash"), "{screen}");
+    assert!(!app.cfg.plugins["mock"].enabled, "nothing is approved yet");
+    key(&mut app, KeyCode::Down);
+    assert!(matches!(app.mode, Mode::Confirm(Pending::Enable(_))), "scrolling keeps the question");
+    key(&mut app, KeyCode::Char('y'));
+    let spec = &app.cfg.plugins["mock"];
+    assert!(spec.enabled && !spec.approved_hash.is_empty() && spec.caps.contains(&"snippets".to_string()));
+    assert!(app.plug_asking.is_none());
+    assert!(app.plug_cache.contains_key("mock"), "the approved content is kept");
+    assert!(app.snippets.contains(&"mock/aliases".to_string()), "its snippets are listed");
+    assert!(app.cfg.plugin_envs.contains_key("mock/prod") && app.cfg.plugin_profiles.contains_key("mock/ops"));
+    let screen = render(&mut app);
+    assert!(screen.contains("on ") && screen.contains("2 snippets, 1 profiles, 1 environments"), "{screen}");
+    assert!(config::Config::load(&app.dir).unwrap().plugins["mock"].enabled, "it is saved");
+}
+
+#[test]
+fn any_other_key_cancels_the_review_and_the_plugin_stays_off() {
+    let (_t, mut app) = with_plugins();
+    key(&mut app, KeyCode::Char(' '));
+    key(&mut app, KeyCode::Char('n'));
+    assert!(matches!(app.mode, Mode::Normal) && app.plug_asking.is_none());
+    assert!(!app.cfg.plugins["mock"].enabled && !app.plug_cache.contains_key("mock"));
+    assert!(!render(&mut app).contains("Allow mock?"));
+}
+
+#[test]
+fn a_mouse_press_on_the_review_only_blinks_it() {
+    let (_t, mut app) = with_plugins();
+    key(&mut app, KeyCode::Char(' '));
+    click(&mut app, 5, 5);
+    assert!(matches!(app.mode, Mode::Confirm(Pending::Enable(_))) && app.flash.is_some());
+}
+
+#[test]
+fn space_on_a_plugin_that_is_on_turns_it_off_and_forgets_what_it_gave() {
+    let (_t, mut app) = with_plugins();
+    key(&mut app, KeyCode::Char(' '));
+    key(&mut app, KeyCode::Char('y'));
+    assert!(app.snippets.contains(&"mock/aliases".to_string()));
+    key(&mut app, KeyCode::Char(' '));
+    let spec = &app.cfg.plugins["mock"];
+    assert!(!spec.enabled && spec.caps.is_empty() && spec.approved_hash.is_empty());
+    assert!(!app.snippets.contains(&"mock/aliases".to_string()));
+    assert!(app.cfg.plugin_envs.is_empty() && app.plug_cache.is_empty());
+}
+
+#[test]
+fn a_plugin_whose_content_changed_is_marked_and_space_asks_again() {
+    let (_t, mut app) = with_plugins();
+    key(&mut app, KeyCode::Char(' '));
+    key(&mut app, KeyCode::Char('y'));
+    app.plug_cache.get_mut("mock").unwrap().changed = true;
+    let screen = render(&mut app);
+    assert!(screen.contains("changed") && screen.contains("other content than you approved"), "{screen}");
+    key(&mut app, KeyCode::Char(' '));
+    assert!(matches!(app.mode, Mode::Confirm(Pending::Enable(_))), "it asks again and does not turn it off");
+    assert!(app.cfg.plugins["mock"].enabled);
+}
+
+#[test]
+fn a_plugin_that_fails_the_review_stays_off_with_the_reason() {
+    let (_t, mut app) = with_plugins();
+    app.plug_mock = Some("crash".into());
+    key(&mut app, KeyCode::Char(' '));
+    assert!(matches!(app.mode, Mode::Normal));
+    assert!(app.shown_status().is_some_and(|(m, bad)| *bad && m.starts_with("mock: ")), "{:?}", app.shown_status());
+    assert!(!app.cfg.plugins["mock"].enabled);
+}
+
+#[test]
+fn shift_up_and_down_change_the_order_the_plugins_run_in() {
+    let (_t, mut app) = with_plugins();
+    assert_eq!(app.plugin_names(), ["mock", "other"]);
+    shift(&mut app, KeyCode::Down);
+    assert_eq!(app.plugin_names(), ["other", "mock"]);
+    assert_eq!(app.selected_plugin().as_deref(), Some("mock"), "the selection follows the plugin");
+    assert_eq!(config::Config::load(&app.dir).unwrap().plugin_order, ["other", "mock"]);
+    shift(&mut app, KeyCode::Down);
+    assert_eq!(app.plugin_names(), ["other", "mock"], "the last one stays last");
+    shift(&mut app, KeyCode::Up);
+    assert_eq!(app.plugin_names(), ["mock", "other"]);
+}
+
+#[test]
+fn ctrl_d_removes_a_plugin_after_a_question() {
+    let (_t, mut app) = with_plugins();
+    ctrl(&mut app, 'd');
+    assert!(matches!(app.mode, Mode::Confirm(Pending::Plugin(_))));
+    key(&mut app, KeyCode::Char('n'));
+    assert!(app.cfg.plugins.contains_key("mock"));
+    ctrl(&mut app, 'd');
+    key(&mut app, KeyCode::Char('y'));
+    assert_eq!(app.plugin_names(), ["other"]);
+    assert!(!config::Config::load(&app.dir).unwrap().plugins.contains_key("mock"));
+}
+
+#[test]
+fn clicking_a_plugin_selects_it_and_a_double_click_asks_to_turn_it_on() {
+    let (_t, mut app) = with_plugins();
+    render(&mut app);
+    let r = app.hits.plug_list;
+    click(&mut app, r.x + 3, r.y + 1);
+    assert_eq!(app.selected_plugin().as_deref(), Some("other"));
+    click(&mut app, r.x + 3, r.y);
+    assert_eq!(app.selected_plugin().as_deref(), Some("mock"));
+    click(&mut app, r.x + 3, r.y);
+    assert!(matches!(app.mode, Mode::Confirm(Pending::Enable(_))));
+}
+
+#[test]
+fn what_the_background_refresh_found_shows_for_each_plugin() {
+    let (_t, mut app) = with_plugins();
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.content_rx = Some(rx);
+    let found = crate::plugin::content::Found { count: 3, profiles: 1, envs: 0, bytes: 10, changed: false };
+    tx.send(vec![("mock".to_string(), Ok(found)), ("other".to_string(), Err("down".to_string()))]).unwrap();
+    app.poll_plugin_content();
+    assert!(app.content_rx.is_none());
+    assert!(render(&mut app).contains("3 snippets, 1 profiles, 0 environments"));
+    app.plug_state.select(Some(1));
+    assert!(render(&mut app).contains("fails: down"));
+}
+
+#[test]
+fn the_plugins_tab_fits_the_tab_bar_and_a_click_on_it_opens_it() {
+    let (_t, mut app) = app();
+    let screen = render(&mut app);
+    assert!(screen.contains("Plugins"), "{screen}");
+    let r = *app.hits.tabs.last().unwrap();
+    click(&mut app, r.x + 1, r.y);
+    assert_eq!(app.tab, Tab::Plugins);
 }

@@ -23,6 +23,7 @@ impl App {
                     ),
                     InputKind::DuplicateEnv(from) => format!("copy of environment {from} as"),
                     InputKind::RenameEnv(from) => format!("rename environment {from} to"),
+                    InputKind::NewPlugin => "new plugin: a name, then its command".to_string(),
                 };
                 Line::from(vec![
                     Span::styled(format!(" {label}: "), Style::new().fg(Color::Cyan)),
@@ -39,12 +40,14 @@ impl App {
                 let name = self.editor_name.as_deref().map(config::snippet_file).unwrap_or_default();
                 ask(format!(" {name} has unsaved changes. Save? (y/n)"))
             }
+            Mode::Confirm(Pending::Enable(name)) => ask(format!(" Allow {name} to do what the review says? (y/N)")),
             Mode::Confirm(p) => {
                 let what = match p {
                     Pending::Snippet(n) => format!("snippet {n}"),
                     Pending::Profile(n) => format!("profile {n}"),
                     Pending::Env(n) => format!("environment {n}"),
-                    Pending::Connect(_) | Pending::Unsaved(_) => String::new(),
+                    Pending::Plugin(n) => format!("plugin {n}"),
+                    Pending::Connect(_) | Pending::Unsaved(_) | Pending::Enable(_) => String::new(),
                 };
                 ask(format!(" Delete {what}? (y/N)"))
             }
@@ -65,6 +68,7 @@ impl App {
 
         // (key, what it does): keys are highlighted, descriptions dimmed.
         let hints: &[(&str, &str)] = match (&self.mode, self.tab) {
+            (Mode::Confirm(Pending::Enable(_)), _) => &[("y", "allow"), ("Up/Down", "scroll"), ("n", "cancel")],
             (Mode::Input(..), _) => &[("Enter", "create"), ("Esc", "cancel")],
             (Mode::HostSnippets(_), _) => &[("Up/Down", "choose"), ("Space", "toggle"), ("Esc", "close")],
             (Mode::HostForm(form), _) if form.is_naming() => &[("Enter", "add"), ("Esc", "cancel")],
@@ -100,6 +104,16 @@ impl App {
                 ("^Y", "copy"),
                 ("^R", "rename"),
                 ("^D", "delete"),
+                ("Tab", "next"),
+                ("Esc", "quit"),
+            ],
+            (_, Tab::Plugins) => &[
+                ("Up/Down", "choose"),
+                ("Space", "on/off"),
+                ("S-↑/↓", "order"),
+                ("^N", "add"),
+                ("^D", "remove"),
+                ("^R", "refresh"),
                 ("Tab", "next"),
                 ("Esc", "quit"),
             ],

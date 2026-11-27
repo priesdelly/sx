@@ -46,4 +46,4 @@ pub fn transport_for(name: &str, spec: &PluginSpec, home: &std::path::Path) -> t
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

@@ -28,7 +28,7 @@ use crate::payload;
 use crate::prompt;
 use crate::ssh_config::{HostEntry, Source};
 
-const TAB_TITLES: [&str; 4] = ["Hosts", "Snippets", "Profiles", "Envs"];
+const TAB_TITLES: [&str; 5] = ["Hosts", "Snippets", "Profiles", "Envs", "Plugins"];
 const DOUBLE_CLICK: Duration = Duration::from_millis(400);
 
 /// The text boxes that a mouse drag can select in.
@@ -107,6 +107,7 @@ enum Tab {
     Snippets,
     Profiles,
     Envs,
+    Plugins,
 }
 
 impl Tab {
@@ -115,7 +116,7 @@ impl Tab {
     }
 
     fn from_index(i: usize) -> Tab {
-        [Tab::Hosts, Tab::Snippets, Tab::Profiles, Tab::Envs][i % 4]
+        [Tab::Hosts, Tab::Snippets, Tab::Profiles, Tab::Envs, Tab::Plugins][i % TAB_TITLES.len()]
     }
 }
 
@@ -132,6 +133,8 @@ enum InputKind {
     DuplicateEnv(String),
     /// Holds the name of the environment being renamed.
     RenameEnv(String),
+    /// A name and a command, separated by spaces.
+    NewPlugin,
 }
 
 #[derive(Clone, Debug)]
@@ -139,6 +142,9 @@ enum Pending {
     Snippet(String),
     Profile(String),
     Env(String),
+    Plugin(String),
+    /// Holds the name of the plugin that the user is asked to turn on. The review is in `plug_asking`.
+    Enable(String),
     /// Holds the ssh arguments of the connection to make.
     Connect(Vec<String>),
     /// The open snippet has unsaved changes. Holds what the user was doing when they were asked.
@@ -190,6 +196,7 @@ struct Hits {
     prof_term: Rect,
     env_list: Rect,
     env_fields: Rect,
+    plug_list: Rect,
     prompt_list: Rect,
     chk_list: Rect,
     /// Snippet checklist grid, filled column by column: items per column and width of one cell.
@@ -249,6 +256,18 @@ pub struct App {
     env_focus: envs::EnvFocus,
     env_field: usize,
     env_buf: Editor,
+    /// The Plugins tab: the selected plugin, the approved content of the plugins, what the last
+    /// refresh said about each, and the review that the user is asked about.
+    plug_state: ListState,
+    plug_cache: crate::plugin::content::Cache,
+    plug_notes: std::collections::BTreeMap<String, String>,
+    plug_hosts_note: std::collections::BTreeMap<String, String>,
+    plug_asking: Option<plugins::Asking>,
+    /// Where the answer about the content of the plugins arrives, when it is asked in the background.
+    content_rx: Option<std::sync::mpsc::Receiver<plugins::Found>>,
+    /// A test sets the behaviour of the mock plugin that stands for every plugin.
+    #[cfg(test)]
+    plug_mock: Option<String>,
     /// Mouse capture on. Off lets the terminal select text; toggled with F2.
     mouse: bool,
     status: Option<(String, bool)>,
@@ -293,7 +312,7 @@ impl App {
     pub fn new(dir: PathBuf, cfg: Config, hosts: Vec<HostEntry>) -> App {
         let snippets = config::list_snippets(&dir);
         let mut app = App {
-            dir,
+            dir: dir.clone(),
             cfg,
             hosts,
             tab: Tab::Hosts,
@@ -319,6 +338,14 @@ impl App {
             env_focus: envs::EnvFocus::List,
             env_field: 0,
             env_buf: Editor::from_text(""),
+            plug_state: ListState::default().with_selected(Some(0)),
+            plug_cache: crate::plugin::content::load(&dir),
+            plug_notes: Default::default(),
+            plug_hosts_note: Default::default(),
+            plug_asking: None,
+            content_rx: None,
+            #[cfg(test)]
+            plug_mock: None,
             status: None,
             status_at: None,
             quit: false,
@@ -374,6 +401,13 @@ impl App {
         let dropped: usize = results.results.iter().filter_map(|(_, r)| r.as_ref().ok()).map(|i| i.dropped).sum();
         let hosts = crate::plugin::hosts::load_with_plugins(self.home.as_deref(), &self.cfg, &self.dir);
         self.set_hosts(hosts);
+        for (n, r) in &results.results {
+            let note = match r {
+                Ok(i) => format!("the list has {} hosts", i.hosts),
+                Err(e) => format!("fails: {e}"),
+            };
+            self.plug_hosts_note.insert(n.clone(), note);
+        }
         if let Some(first) = problems.first() {
             self.fail(first.clone());
         } else if dropped > 0 {
@@ -431,6 +465,7 @@ impl App {
         self.prof_focus = ProfFocus::List;
         self.prompt_cursor = None;
         self.env_focus = envs::EnvFocus::List;
+        self.plug_asking = None;
         self.tab = tab;
     }
 
@@ -475,6 +510,7 @@ impl App {
                     Tab::Snippets => self.on_key_snippets(k, ctrl),
                     Tab::Profiles => self.on_key_profiles(k),
                     Tab::Envs => self.on_key_envs(k),
+                    Tab::Plugins => self.on_key_plugins(k),
                 }
             }
         }
@@ -500,6 +536,7 @@ impl App {
                 InputKind::NewEnv => self.create_env(&buf),
                 InputKind::DuplicateEnv(from) => self.duplicate_env(&from, &buf),
                 InputKind::RenameEnv(from) => self.rename_env(&from, &buf),
+                InputKind::NewPlugin => self.add_plugin(&buf),
             },
             KeyCode::Backspace => {
                 buf.pop();
@@ -556,13 +593,19 @@ impl App {
         if let Pending::Unsaved(after) = pending {
             return self.on_key_unsaved(k, after);
         }
+        if matches!(pending, Pending::Enable(_)) && self.scroll_review(k) {
+            return self.mode = Mode::Confirm(pending);
+        }
         if !matches!(k.code, KeyCode::Char('y' | 'Y')) {
+            self.plug_asking = None;
             return self.say("cancelled");
         }
         match pending {
             Pending::Snippet(n) => self.delete_snippet(&n),
             Pending::Profile(n) => self.delete_profile(&n),
             Pending::Env(n) => self.delete_env(&n),
+            Pending::Plugin(n) => self.remove_plugin(&n),
+            Pending::Enable(n) => self.approve_plugin(&n),
             Pending::Connect(args) => self.pending_connect = Some(args),
             Pending::Unsaved(_) => {}
         }
@@ -666,6 +709,7 @@ impl App {
             Tab::Snippets => self.mouse_snippets(x, y, wheel, click),
             Tab::Profiles => self.mouse_profiles(x, y, wheel, click),
             Tab::Envs => self.mouse_envs(x, y, wheel, click),
+            Tab::Plugins => self.mouse_plugins(x, y, wheel, click),
         }
     }
 
@@ -680,6 +724,7 @@ impl App {
             Tab::Snippets => self.draw_snippets(f, body),
             Tab::Profiles => self.draw_profiles(f, body),
             Tab::Envs => self.draw_envs(f, body),
+            Tab::Plugins => self.draw_plugins(f, body),
         }
         if let Mode::HostForm(form) = &mut self.mode {
             form.keep_visible(hostedit::text_width(body.width));
@@ -728,6 +773,7 @@ mod envs;
 mod footer;
 mod hostedit;
 mod hosts;
+mod plugins;
 use hostedit::{HostForm, OptionsPicker};
 mod profiles;
 mod snippets;

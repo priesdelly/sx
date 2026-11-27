@@ -53,6 +53,7 @@ pub fn run() -> ExitCode {
         });
         app.plugin_rx = Some(rx);
     }
+    app.poll_plugin_content();
 
     let mut term = match enter(app.mouse) {
         Ok(t) => t,
@@ -78,6 +79,7 @@ pub(super) fn event_loop(term: &mut DefaultTerminal, app: &mut App) -> io::Resul
     let mut mouse_applied = app.mouse;
     while !app.quit {
         app.poll_plugins();
+        app.poll_plugin_content();
         term.draw(|f| app.draw(f))?;
         if event::poll(Duration::from_millis(250))? {
             app.on_event(event::read()?);
