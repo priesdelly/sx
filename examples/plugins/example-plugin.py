@@ -1,0 +1,37 @@
+#!/usr/bin/env python3
+"""An example plugin for sx: it adds one host and one snippet.
+
+sx starts this program and talks to it with one JSON message per line, on stdin and stdout.
+Add it with:  sx plugin add example -- python3 /path/to/example-plugin.py
+Then turn it on with:  sx plugin enable example
+The guide is docs/plugins.md in the sx repository.
+"""
+import json
+import sys
+
+HOST = {"alias": "example1", "hostname": "192.0.2.10", "user": "admin", "tags": ["example"], "meta": {"note": "added by the example plugin"}}
+SNIPPET = {"name": "example-hello", "content": "alias hello='echo hello from the example plugin'\n"}
+
+
+def reply(msg_id, body):
+    print(json.dumps({"v": 1, "id": msg_id, **body}), flush=True)
+
+
+for line in sys.stdin:
+    try:
+        msg = json.loads(line)
+    except ValueError:
+        continue
+    kind, msg_id = msg.get("type"), msg.get("id")
+    if kind == "hello":
+        reply(msg_id, {"type": "hello", "protocol": 1, "name": "example", "version": "1.0.0",
+                       "caps": ["hosts", "snippets"], "transports": ["stdio"]})
+    elif kind == "hosts":
+        # sx sends the list as it is. The plugin answers with the list it wants,
+        # so it sends back every host it got, and adds its own.
+        hosts = [h for h in msg.get("hosts", []) if h.get("alias") != HOST["alias"]]
+        reply(msg_id, {"type": "hosts", "hosts": hosts + [HOST]})
+    elif kind == "snippets":
+        reply(msg_id, {"type": "snippets", "snippets": [SNIPPET]})
+    else:
+        reply(msg_id, {"type": "error", "code": "unsupported", "message": "unknown request"})

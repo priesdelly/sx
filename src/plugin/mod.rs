@@ -9,6 +9,7 @@
 
 pub mod cmd;
 pub mod content;
+pub mod examples;
 pub mod hooks;
 pub mod hosts;
 pub mod proto;
