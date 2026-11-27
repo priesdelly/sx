@@ -114,6 +114,7 @@ fn describe(cap: &str) -> &'static str {
     match cap {
         "hosts" => "read your host list (names, host names, users, ports) and change it",
         "snippets" => "send the snippets below to your servers, as read-only snippets",
+        "profiles" => "add the profiles below, which choose a prompt and snippets for the hosts that use them, read-only",
         _ => "",
     }
 }
@@ -130,6 +131,13 @@ pub fn show(r: &Review) -> String {
     }
     if !r.content.is_empty() {
         out.push_str(&format!("content hash: {}\n", content::hash(&r.content)));
+    }
+    if !r.content.profiles.is_empty() {
+        out.push_str("profiles:\n");
+        for p in &r.content.profiles {
+            let prompt = p.prompt.as_deref().unwrap_or("the prompt of the server");
+            out.push_str(&format!("  {}/{}  prompt: {prompt}, {} snippets\n", r.name, p.name, p.snippets.len()));
+        }
     }
     if !r.content.snippets.is_empty() {
         out.push_str(&format!("snippets ({} bytes):\n", content::size(&r.content.snippets)));
@@ -156,7 +164,7 @@ pub fn approve(cfg: &mut Config, r: &Review) -> Result<(), String> {
 pub fn status(cfg: &Config, name: &str, transport: &mut dyn Transport) -> Result<Vec<String>, String> {
     let spec = cfg.plugins.get(name).ok_or_else(|| format!("no plugin named {name}"))?;
     // The text that the plugin gives now, when the user approved snippets.
-    let live = if spec.enabled && spec.caps.iter().any(|c| c == content::CAP) { Some(content::fetch(spec, transport, &spec.caps)) } else { None };
+    let live = if spec.enabled && content::gives_content(&spec.caps) { Some(content::fetch(spec, transport, &spec.caps)) } else { None };
     let current = match &live {
         Some(Ok(items)) => content::hash(items),
         _ => spec.approved_hash.clone(),
@@ -164,11 +172,18 @@ pub fn status(cfg: &Config, name: &str, transport: &mut dyn Transport) -> Result
     let state = match trust::approval(spec, &current) {
         Approval::Off => "off",
         Approval::Approved => "on",
-        Approval::Changed => "on, the snippets changed: run sx plugin enable again to approve them",
+        Approval::Changed => "on, the content changed: run sx plugin enable again to approve it",
     };
     let mut lines = vec![format!("{name}: {state}"), format!("  command: {}", quote_all(&spec.command))];
     match &live {
-        Some(Ok(c)) => lines.push(format!("  snippets: {}, {} bytes of at most {}", c.snippets.len(), content::size(&c.snippets), content::MAX_BYTES)),
+        Some(Ok(c)) => {
+            if spec.caps.iter().any(|x| x == content::CAP) {
+                lines.push(format!("  snippets: {}, {} bytes of at most {}", c.snippets.len(), content::size(&c.snippets), content::MAX_BYTES));
+            }
+            if spec.caps.iter().any(|x| x == content::PROFILES_CAP) {
+                lines.push(format!("  profiles: {}", c.profiles.len()));
+            }
+        }
         Some(Err(e)) => lines.push(format!("  fails: snippets: {e}")),
         None => {}
     }
@@ -298,9 +313,9 @@ pub fn run(args: &[String]) -> ExitCode {
                 match result {
                     Ok(f) if f.changed => {
                         snippets_ok = false;
-                        log::warn(format!("{name}: the snippets are not the ones you approved, the approved ones stay in use. Run: sx plugin enable {name}"));
+                        log::warn(format!("{name}: the content is not what you approved, the approved content stays in use. Run: sx plugin enable {name}"));
                     }
-                    Ok(f) => println!("{name}: {} snippets, {} bytes", f.count, f.bytes),
+                    Ok(f) => println!("{name}: {} snippets, {} bytes, {} profiles", f.count, f.bytes, f.profiles),
                     Err(e) => {
                         snippets_ok = false;
                         log::error(format!("{name}: snippets: {e}"));

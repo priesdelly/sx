@@ -509,6 +509,24 @@ A plugin can have 500 snippets and 8 KiB of text.
 sx refuses the whole answer when a snippet name is not valid or comes twice.
 When you disable or remove a plugin, its snippets are gone, and a profile that lists one sends nothing for it.
 
+### Profiles from a plugin
+
+A plugin can give profiles.
+A profile of a plugin chooses a prompt and a list of snippets, like a profile of your own.
+sx shows each profile when you enable the plugin, and you approve them with the snippets.
+
+A profile of a plugin is named `<plugin>/<name>`, and it is read-only.
+Pick it for a host with `Ctrl-P` on the Hosts page, as you pick any profile.
+sx does not write it to `config.toml`.
+If the plugin is disabled or removed, a host that used its profile goes back to the default profile.
+
+In a profile of a plugin, a snippet name with no `/` means a snippet of the same plugin.
+A `.prompt` name in the prompt works the same way.
+A prompt name of another kind is a built-in theme.
+
+`sx plugin refresh` and `sx plugin status` check the profiles together with the snippets.
+A plugin can have 100 profiles, and a profile can have 200 snippet names.
+
 ### Hosts from a plugin
 
 A plugin can change the host list.

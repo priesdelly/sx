@@ -353,7 +353,7 @@ impl App {
     /// The snippets of the profile a host uses.
     fn host_profile_snippets(&self, host: &str) -> Vec<String> {
         let profile = self.cfg.profile_for(host);
-        profile.and_then(|p| self.cfg.profiles.get(p)).map(|p| p.snippets.clone()).unwrap_or_default()
+        profile.and_then(|p| self.cfg.profile(p)).map(|p| p.snippets.clone()).unwrap_or_default()
     }
 
     pub(super) fn toggle_host_extra(&mut self, host: &str) {

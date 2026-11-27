@@ -260,6 +260,10 @@ pub struct Config {
     /// A plugin that is not here runs after those that are, in alphabetical order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub plugin_order: Vec<String>,
+    /// The profiles that plugins give, named `<plugin>/<name>`. They are read-only and are not saved
+    /// here: `load` reads them from what the user approved.
+    #[serde(skip)]
+    pub plugin_profiles: BTreeMap<String, Profile>,
 }
 
 fn default_profile_name() -> String {
@@ -278,6 +282,7 @@ impl Default for Config {
             hosts: BTreeMap::new(),
             plugins: BTreeMap::new(),
             plugin_order: Vec::new(),
+            plugin_profiles: BTreeMap::new(),
         }
     }
 }
@@ -319,12 +324,19 @@ pub(crate) fn is_valid_name(name: &str) -> bool {
 
 impl Config {
     pub fn load(dir: &Path) -> io::Result<Config> {
-        match fs::read_to_string(dir.join("config.toml")) {
-            Ok(text) => toml::from_str(&text)
-                .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, format!("config.toml: {e}"))),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Config::default()),
-            Err(e) => Err(e),
-        }
+        let mut cfg = match fs::read_to_string(dir.join("config.toml")) {
+            Ok(text) => toml::from_str::<Config>(&text)
+                .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, format!("config.toml: {e}")))?,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Config::default(),
+            Err(e) => return Err(e),
+        };
+        cfg.plugin_profiles = crate::plugin::content::profiles(dir);
+        Ok(cfg)
+    }
+
+    /// A profile of the user, or one that a plugin gives.
+    pub fn profile(&self, name: &str) -> Option<&Profile> {
+        self.profiles.get(name).or_else(|| self.plugin_profiles.get(name))
     }
 
     pub fn save(&self, dir: &Path) -> io::Result<()> {
@@ -339,14 +351,14 @@ impl Config {
         let chosen = self.hosts.get(host).and_then(|h| h.profile.as_deref());
         match chosen {
             Some(PROFILE_OFF) => None,
-            Some(name) if self.profiles.contains_key(name) => Some(name),
+            Some(name) if self.profile(name).is_some() => Some(name),
             _ => Some(self.default_profile.as_str()),
         }
     }
 
     /// All choosable profile values for a host: off first, then every profile.
     pub fn profile_choices(&self) -> Vec<String> {
-        std::iter::once(PROFILE_OFF.to_string()).chain(self.profiles.keys().cloned()).collect()
+        std::iter::once(PROFILE_OFF.to_string()).chain(self.profiles.keys().chain(self.plugin_profiles.keys()).cloned()).collect()
     }
 
     /// Moves a host's profile to the next/previous choice.

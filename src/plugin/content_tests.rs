@@ -1,6 +1,6 @@
 use super::cmd::{approve, review, show, status};
 use super::proto::SnippetItem;
-use super::content::{CAP, Content, Entry, MAX_BYTES, fetch, forget, hash, load, names, read, refresh_with, size, store};
+use super::content::{CAP, Content, PROFILES_CAP, Entry, MAX_BYTES, fetch, forget, hash, load, names, read, refresh_with, size, store};
 use super::spec::PluginSpec;
 use super::tests::mock;
 use crate::config::{self, Config};
@@ -40,11 +40,11 @@ fn a_name_that_is_not_valid_a_repeat_and_too_much_text_are_refused() {
 }
 
 fn snips(items: Vec<SnippetItem>) -> Content {
-    Content { snippets: items }
+    Content { snippets: items, ..Content::default() }
 }
 
 fn hash_of(items: &[SnippetItem]) -> String {
-    hash(&Content { snippets: items.to_vec() })
+    hash(&Content { snippets: items.to_vec(), ..Content::default() })
 }
 
 #[test]
@@ -90,7 +90,7 @@ fn a_refresh_that_gives_the_approved_text_changes_nothing() {
     let out = refresh_with(&cfg, tmp.path(), &mut |_, _| Box::new(mock("ok")));
     let found = out[0].1.as_ref().unwrap();
     assert_eq!((found.count, found.changed), (2, false));
-    assert_eq!(load(tmp.path())["inv"], Entry { content: fetch(&spec(), &mut mock("ok"), &[CAP.into()]).unwrap(), changed: false });
+    assert_eq!(load(tmp.path())["inv"], Entry { content: fetch(&spec(), &mut mock("ok"), &[CAP.into(), PROFILES_CAP.into()]).unwrap(), changed: false });
 }
 
 #[test]
@@ -127,7 +127,7 @@ fn the_review_lists_the_snippets_and_approving_stores_their_hash() {
     assert!(text.contains("inv/aliases") && text.contains("inv/basics.vim") && text.contains("read-only"), "{text}");
     approve(&mut cfg, &r).unwrap();
     assert_eq!(cfg.plugins["inv"].approved_hash, hash(&r.content));
-    assert_eq!(cfg.plugins["inv"].caps, ["hosts", "snippets"]);
+    assert_eq!(cfg.plugins["inv"].caps, ["hosts", "snippets", "profiles"]);
 }
 
 #[test]
@@ -137,7 +137,7 @@ fn the_status_says_when_the_snippets_are_not_the_approved_ones() {
     let same = status(&cfg, "inv", &mut mock("ok")).unwrap().join("\n");
     assert!(same.contains("inv: on") && !same.contains("changed") && same.contains("snippets: 2"), "{same}");
     let other = status(&cfg, "inv", &mut mock("changed")).unwrap().join("\n");
-    assert!(other.contains("the snippets changed"), "{other}");
+    assert!(other.contains("the content changed"), "{other}");
     let bad = status(&cfg, "inv", &mut mock("big")).unwrap().join("\n");
     assert!(bad.contains("fails: snippets"), "{bad}");
 }
@@ -177,4 +177,83 @@ fn a_user_can_copy_a_plugin_snippet_to_a_name_of_their_own() {
     assert_eq!(config::read_snippet(tmp.path(), "deploy-copy").unwrap(), "echo hi\n");
     config::delete_snippet(tmp.path(), "deploy-copy").unwrap();
     assert!(config::list_snippets(tmp.path()).contains(&"inv/deploy".to_string()));
+}
+
+fn both() -> Vec<String> {
+    vec![CAP.into(), PROFILES_CAP.into()]
+}
+
+#[test]
+fn a_plugin_gives_its_profiles() {
+    let got = fetch(&spec(), &mut mock("ok"), &both()).unwrap().profiles;
+    assert_eq!(got.len(), 1);
+    assert_eq!((got[0].name.as_str(), got[0].prompt.as_deref(), got[0].title, got[0].marks), ("ops", Some("fino"), false, true));
+    assert!(fetch(&spec(), &mut mock("ok"), &[CAP.into()]).unwrap().profiles.is_empty(), "only what is approved is asked");
+}
+
+#[test]
+fn a_profile_with_a_bad_name_a_repeat_or_a_bad_snippet_name_is_refused() {
+    assert!(fetch(&spec(), &mut mock("bad_profile"), &both()).unwrap_err().contains("a b"));
+    assert!(fetch(&spec(), &mut mock("profile_twice"), &both()).unwrap_err().contains("twice"));
+    assert!(fetch(&spec(), &mut mock("profiles_error"), &both()).unwrap_err().contains("no profiles"));
+}
+
+#[test]
+fn the_hash_follows_the_profiles() {
+    let a = fetch(&spec(), &mut mock("ok"), &both()).unwrap();
+    let b = fetch(&spec(), &mut mock("profile_changed"), &both()).unwrap();
+    assert_ne!(hash(&a), hash(&Content { profiles: b.profiles, ..a.clone() }));
+    assert_ne!(hash(&a), hash(&Content { profiles: vec![], ..a }));
+}
+
+#[test]
+fn a_profile_of_a_plugin_is_named_with_the_plugin_and_points_at_its_own_snippets() {
+    let tmp = tempfile::tempdir().unwrap();
+    let _ = approved(tmp.path(), "ok");
+    let all = super::content::profiles(tmp.path());
+    assert_eq!(all.keys().collect::<Vec<_>>(), ["inv/ops"]);
+    let p = &all["inv/ops"];
+    assert_eq!(p.snippets, ["inv/aliases", "inv/basics.vim"]);
+    assert_eq!(p.prompt.as_deref(), Some("fino"), "a built-in theme keeps its name");
+    assert_eq!(p.themes, ["inv/night.prompt"]);
+    assert!(!p.title && p.marks);
+}
+
+#[test]
+fn a_profile_of_a_plugin_is_loaded_chosen_and_sent_but_never_saved() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut cfg, _) = config::ensure_initialized(tmp.path()).unwrap();
+    cfg.plugins = approved(tmp.path(), "ok").plugins;
+    cfg.save(tmp.path()).unwrap();
+    let mut cfg = Config::load(tmp.path()).unwrap();
+    assert!(cfg.profile("inv/ops").is_some() && !cfg.profiles.contains_key("inv/ops"));
+    assert!(cfg.profile_choices().contains(&"inv/ops".to_string()));
+    let text = std::fs::read_to_string(tmp.path().join("config.toml")).unwrap();
+    assert!(!text.contains("inv/ops"), "{text}");
+    cfg.hosts.entry("web1".into()).or_default().profile = Some("inv/ops".into());
+    assert_eq!(cfg.profile_for("web1"), Some("inv/ops"));
+    let rc = config::build_rc_for_host(tmp.path(), &cfg, "inv/ops", "web1", false);
+    assert!(rc.contains("# --- inv/aliases ---") && rc.contains("set number"), "{rc}");
+    assert!(!rc.contains("# --- title ---\n__sx_env_badge='' ") || !rc.is_empty());
+    forget(tmp.path(), "inv");
+    let cfg = Config::load(tmp.path()).unwrap();
+    assert_eq!(cfg.profile_for("web1"), Some(cfg.default_profile.as_str()), "a profile that is gone falls back to the default");
+}
+
+#[test]
+fn a_refresh_marks_a_plugin_whose_profile_changed() {
+    let tmp = tempfile::tempdir().unwrap();
+    let cfg = approved(tmp.path(), "ok");
+    let out = refresh_with(&cfg, tmp.path(), &mut |_, _| Box::new(mock("profile_changed")));
+    let found = out[0].1.as_ref().unwrap();
+    assert!(found.changed && found.profiles == 1);
+    assert_eq!(super::content::profiles(tmp.path())["inv/ops"].snippets, ["inv/aliases", "inv/basics.vim"], "the approved profile stays");
+}
+
+#[test]
+fn the_review_lists_the_profiles() {
+    let mut cfg = Config::default();
+    cfg.plugins.insert("inv".into(), PluginSpec { command: vec!["x".into()], ..PluginSpec::default() });
+    let text = show(&review(&cfg, "inv", &mut mock("ok")).unwrap());
+    assert!(text.contains("inv/ops") && text.contains("prompt: fino") && text.contains("2 snippets"), "{text}");
 }

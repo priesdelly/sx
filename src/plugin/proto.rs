@@ -21,7 +21,7 @@ pub const MAX_LINE: usize = 4 * 1024 * 1024;
 pub const MAX_STDERR: usize = 64 * 1024;
 
 /// The capabilities that this sx can use. A plugin may offer others, and sx ignores them.
-pub const KNOWN_CAPS: &[&str] = &["hosts", "snippets"];
+pub const KNOWN_CAPS: &[&str] = &["hosts", "snippets", "profiles"];
 
 /// The only transport that exists today.
 pub const TRANSPORT_STDIO: &str = "stdio";
@@ -46,6 +46,8 @@ pub enum Request {
     Hosts { hosts: Vec<HostItem> },
     /// Asks for the snippets of the plugin.
     Snippets {},
+    /// Asks for the profiles of the plugin.
+    Profiles {},
 }
 
 /// What a plugin answers.
@@ -61,6 +63,8 @@ pub enum Reply {
     },
     /// The snippets of the plugin. sx keeps them read-only.
     Snippets { snippets: Vec<SnippetItem> },
+    /// The profiles of the plugin. sx keeps them read-only.
+    Profiles { profiles: Vec<ProfileItem> },
     Error { code: ErrorCode, message: String },
 }
 
@@ -85,6 +89,30 @@ pub struct HelloReply {
 pub struct SnippetItem {
     pub name: String,
     pub content: String,
+}
+
+/// One profile from a plugin: a prompt and the snippets that go together. The fields are those of a
+/// profile of the user.
+///
+/// A name in `snippets` or `themes` with no `/` is a snippet of the plugin itself, and a `prompt` that
+/// ends in `.prompt` is one too. A `prompt` of another kind is the name of a built-in theme.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct ProfileItem {
+    pub name: String,
+    #[serde(default)]
+    pub snippets: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt: Option<String>,
+    #[serde(default)]
+    pub themes: Vec<String>,
+    #[serde(default = "yes")]
+    pub title: bool,
+    #[serde(default = "yes")]
+    pub marks: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 /// One host in the list that sx sends to a plugin and that the plugin sends back.

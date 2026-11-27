@@ -661,7 +661,7 @@ fn build_rc_with(
     env: Option<(&str, &super::Env)>,
     truecolor: bool,
 ) -> String {
-    let Some(p) = cfg.profiles.get(profile) else { return String::new() };
+    let Some(p) = cfg.profile(profile) else { return String::new() };
     let mut out = String::new();
     let wanted = |n: &String| (p.snippets.contains(n) && !without.contains(n)) || extra.contains(n);
     // Every vim snippet is joined into one config, and every tmux snippet into one, because the

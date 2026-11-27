@@ -15,6 +15,7 @@ It grows with each thing a plugin can do.
 - [The commands of the user](#the-commands-of-the-user)
 - [Providing hosts](#providing-hosts)
 - [Providing snippets](#providing-snippets)
+- [Providing profiles](#providing-profiles)
 
 ## How sx talks to a plugin
 
@@ -127,6 +128,30 @@ The plugin answers with all of them:
 | `name` | Letters, digits, `-`, `_` and `.`, and it does not start with `.`. The ending says the kind, as for a snippet of the user: `.vim`, `.tmux`, `.inputrc` and `.prompt`. Any other name is shell. |
 | `content` | The text. It can start with front matter, as a snippet of the user can. |
 
+### profiles
+
+sx asks for the profiles:
+
+```json
+{"v":1,"id":2,"type":"profiles"}
+```
+
+The plugin answers with all of them:
+
+```json
+{"v":1,"id":2,"type":"profiles","profiles":[
+  {"name":"ops","snippets":["deploy-aliases","theme.vim"],"prompt":"night.prompt","themes":[],"title":true,"marks":true}
+]}
+```
+
+| Field | Meaning |
+|---|---|
+| `name` | The name of the profile, with the same characters as a snippet name. |
+| `snippets` | The snippets that the profile sends. A name with no `/` is a snippet of this plugin. `<plugin>/<name>` is a snippet of any plugin. A snippet of the user cannot be named here. |
+| `prompt` | The prompt. A name that ends in `.prompt` is a prompt snippet of this plugin. Any other name is a built-in theme. Leave it out to keep the prompt of the server. |
+| `themes` | The themes that `sx-theme` can switch to. The names work as in `prompt`. |
+| `title`, `marks` | Both are `true` when left out. |
+
 ## Errors, limits and time
 
 A plugin can answer any request with an error.
@@ -166,7 +191,7 @@ sx uses only the capabilities that the plugin offers in `hello` and the user app
 If a plugin offers a new capability later, sx ignores it until the user approves it.
 
 The content that goes to a server has a hash.
-Today that content is the snippets.
+That content is the snippets and the profiles.
 sx computes the hash from the names and the text. It never takes a hash from a plugin.
 When the content changes, the hash differs from `approved_hash`.
 The plugin then needs a new approval, and the old content stays in use until then.
@@ -180,10 +205,10 @@ The user manages plugins with `sx plugin`:
 |---|---|
 | `sx plugin add <name> -- <command> [args]` | Saves the plugin. It is off. |
 | `sx plugin enable <name> [--yes]` | Starts the plugin and shows its name, its version, its capabilities and its snippets. It turns the plugin on when the user agrees. Run it again to approve snippets that changed. |
-| `sx plugin status [name]` | Starts the plugin and shows what it offers and which capabilities are approved. It shows the number and the size of the snippets, and if they are the approved ones. It also shows the first lines of its stderr. |
-| `sx plugin refresh` | Runs the chain of the plugins and saves what they changed. It also asks the plugins for their snippets and says if the text is not the approved text. |
+| `sx plugin status [name]` | Starts the plugin and shows what it offers and which capabilities are approved. It shows the number of snippets and profiles, the size of the snippets, and if they are the approved ones. It also shows the first lines of its stderr. |
+| `sx plugin refresh` | Runs the chain of the plugins and saves what they changed. It also asks the plugins for their snippets and profiles and says if the content is not the approved content. |
 | `sx plugin move <name> <first, last, up or down>` | Changes the place of the plugin in the chain. |
-| `sx plugin list` | Shows the saved plugins and if they are on, or if their snippets changed at the last refresh. |
+| `sx plugin list` | Shows the saved plugins and if they are on, or if their content changed at the last refresh. |
 | `sx plugin disable <name>` | Turns the plugin off and forgets what the user approved. |
 | `sx plugin remove <name>` | Deletes the saved plugin. |
 
@@ -279,3 +304,18 @@ The limits are:
 sx refuses the whole answer when one limit is broken.
 When the user disables or removes the plugin, sx forgets the snippets.
 A profile that lists a snippet that is gone sends nothing for it.
+
+## Providing profiles
+
+To give profiles, offer `profiles` in `caps` and answer the `profiles` request.
+The user must approve `profiles` when they enable the plugin.
+sx shows each profile with its prompt and the number of snippets.
+The profiles are part of the content hash, so a change to a profile needs a new approval.
+
+sx names a profile `<plugin>/<name>`, and it is read-only.
+The user picks it for a host, as they pick a profile of their own.
+The approved profiles are kept with the snippets in `plugins/content.json`, and they are never written to `config.toml`.
+When the plugin is disabled or removed, a host that used one of its profiles uses the default profile.
+
+The limits are 100 profiles for one plugin and 200 snippet or theme names in one profile.
+sx refuses the whole answer when a name is not valid or when a profile name appears twice.
