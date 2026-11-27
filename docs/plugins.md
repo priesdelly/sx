@@ -297,7 +297,9 @@ sx leaves out an item when:
 A list of tags that is not empty replaces the tags of the host, and a map that is not empty replaces its meta.
 A host that the plugin sends with no tags keeps the tags it has.
 sx sends the tags and the meta to the next plugin, with the rest of the host.
-They never go to ssh, and sx adds no column for them: a plugin cannot change the layout of the Hosts page.
+They never go to ssh.
+The Hosts page shows the tags and the `key=value` facts of the selected host in one line.
+sx adds no column for them: a plugin cannot change the layout of the Hosts page.
 
 sx makes them short and plain.
 It removes control characters and spaces at the ends, drops an empty tag, an empty key and a tag that comes twice, and cuts what is too long.

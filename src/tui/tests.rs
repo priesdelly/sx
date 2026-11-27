@@ -3254,3 +3254,23 @@ fn the_search_also_matches_the_tags_and_the_meta_values_of_a_host() {
     typed(&mut app, "owner");
     assert!(order(&app).is_empty(), "the key of a meta entry is not searched");
 }
+
+#[test]
+fn the_tags_and_meta_of_the_selected_host_show_in_one_line_and_add_no_column() {
+    let (_t, mut app) = app();
+    let plain = render(&mut app);
+    assert!(!plain.contains("eu-west"));
+    app.hosts[0].info.tags = vec!["web".into(), "eu-west".into()];
+    app.hosts[0].info.meta.insert("id".into(), "i-42".into());
+    app.hosts[1].info.tags = vec!["database".into()];
+    let first = render(&mut app);
+    assert!(first.contains("web, eu-west") && first.contains("id=i-42"), "{first}");
+    assert!(!first.contains("database"), "only the selected host");
+    key(&mut app, KeyCode::Down);
+    let second = render(&mut app);
+    assert!(second.contains("database") && !second.contains("eu-west"), "{second}");
+    key(&mut app, KeyCode::Down);
+    assert!(!render(&mut app).contains("database"), "a host with no tags shows an empty line");
+    let header = |s: &str| s.lines().find(|l| l.contains("source")).unwrap_or_default().to_string();
+    assert_eq!(header(&plain), header(&first), "the columns are the same");
+}

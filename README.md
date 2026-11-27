@@ -569,6 +569,7 @@ In the `source` column, a host that a plugin added shows the name of the plugin.
 
 A plugin can also give a host tags and facts, such as a role or an instance id.
 The search box on the Hosts page matches a tag and the value of a fact, without regard to case.
+The Hosts page shows the tags and the facts of the selected host in one line above the history.
 Plugins cannot add a column to the Hosts page.
 
 The order of the plugins is the order that `sx plugin list` shows.

@@ -529,8 +529,14 @@ impl App {
         let [search_a, rest] = Layout::vertical([Constraint::Length(3), Constraint::Min(2)]).areas(area);
         // The history pane needs room: header + 5 sessions + borders, and still a usable list.
         let hist_h = if rest.height >= 16 { HISTORY_ROWS as u16 + 2 } else { 0 };
-        let [list_a, hist_a] = Layout::vertical([Constraint::Min(2), Constraint::Length(hist_h)]).areas(rest);
+        // One line for the tags and the facts of the selected host, when any host has some. The line
+        // stays when the selection moves, so the list does not jump.
+        let info_h = u16::from(rest.height >= 6 && self.hosts.iter().any(|h| !h.info.tags.is_empty() || !h.info.meta.is_empty()));
+        let [list_a, info_a, hist_a] = Layout::vertical([Constraint::Min(2), Constraint::Length(info_h), Constraint::Length(hist_h)]).areas(rest);
         let vis = self.visible();
+        if info_h > 0 {
+            self.draw_info(f, info_a);
+        }
         if hist_h > 0 {
             self.draw_history(f, hist_a);
         }
@@ -625,6 +631,21 @@ impl App {
         // Draw over the right border, skipping the header row.
         let bar_a = Rect { x: list_a.x, width: list_a.width, ..rows_a };
         Self::scrollbar(f, bar_a, vis.len(), self.host_state.offset());
+    }
+
+    /// The tags and the facts that a plugin gave for the selected host, in one line.
+    fn draw_info(&self, f: &mut Frame, area: Rect) {
+        let Some(h) = self.selected_host().map(|i| &self.hosts[i]) else { return };
+        let tags = h.info.tags.join(", ");
+        let facts = h.info.meta.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join("  ");
+        let gap = if tags.is_empty() || facts.is_empty() { "" } else { "   " };
+        let text = truncate(&format!(" {tags}{gap}{facts}"), area.width);
+        let tags_len = tags.chars().count() + 1;
+        let (a, b): (String, String) = (text.chars().take(tags_len).collect(), text.chars().skip(tags_len).collect());
+        f.render_widget(
+            Paragraph::new(Line::from(vec![Span::styled(a, Style::new().fg(Color::Cyan)), Span::styled(b, Style::new().add_modifier(Modifier::DIM))])),
+            area,
+        );
     }
 
     /// Recent sessions of the selected host, newest first.
