@@ -79,6 +79,7 @@ fn plugins_are_saved_in_the_config_and_old_files_still_load() {
             approved_name: "inventory".into(),
             timeout_ms: Some(2000),
             pass_env: vec!["TOKEN".into()],
+            ..PluginSpec::default()
         },
     );
     cfg.plugins.insert("off".into(), PluginSpec { command: vec!["x".into()], ..PluginSpec::default() });

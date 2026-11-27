@@ -33,6 +33,32 @@ pub fn add(cfg: &mut Config, name: &str, command: Vec<String>) -> Result<(), Str
     Ok(())
 }
 
+/// Saves a plugin that is a WebSocket server. It is off.
+pub fn add_url(cfg: &mut Config, name: &str, url: &str, token_env: Option<&str>) -> Result<(), String> {
+    check_name(name)?;
+    super::spec::check_url(url)?;
+    if let Some(var) = token_env {
+        super::spec::check_token_env(var)?;
+    }
+    if cfg.plugins.contains_key(name) {
+        return Err(format!("a plugin named {name} exists, remove it first"));
+    }
+    cfg.plugins.insert(name.to_string(), PluginSpec { url: Some(url.to_string()), token_env: token_env.map(String::from), ..PluginSpec::default() });
+    cfg.plugin_order.retain(|n| n != name);
+    cfg.plugin_order.push(name.to_string());
+    Ok(())
+}
+
+/// Where a plugin is: its URL, or its command with quotes where a space needs them.
+pub fn target(spec: &PluginSpec) -> String {
+    spec.url.clone().unwrap_or_else(|| quote_all(&spec.command))
+}
+
+/// What `target` is.
+pub fn target_label(spec: &PluginSpec) -> &'static str {
+    if spec.url.is_some() { "url" } else { "command" }
+}
+
 pub fn remove(cfg: &mut Config, name: &str) -> Result<(), String> {
     super::transport::stop(name);
     cfg.plugin_order.retain(|n| n != name);
@@ -85,6 +111,7 @@ pub fn disable(cfg: &mut Config, name: &str) -> Result<(), String> {
     spec.caps.clear();
     spec.approved_hash.clear();
     spec.approved_name.clear();
+    spec.approved_url.clear();
     Ok(())
 }
 
@@ -92,7 +119,11 @@ pub fn disable(cfg: &mut Config, name: &str) -> Result<(), String> {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Review {
     pub name: String,
-    pub command: Vec<String>,
+    pub target: String,
+    /// What `target` is: a command or a url.
+    pub label: &'static str,
+    /// The url, when the plugin is a WebSocket server. The user approves it.
+    pub url: Option<String>,
     /// What the plugin calls itself, and its version.
     pub title: String,
     /// The name that the plugin gave in `hello`.
@@ -112,7 +143,7 @@ pub fn review(cfg: &Config, name: &str, transport: &mut dyn Transport) -> Result
     let (grant, ignored): (Vec<String>, Vec<String>) = run.hello.caps.iter().cloned().partition(|c| KNOWN_CAPS.contains(&c.as_str()));
     let title = if run.hello.version.is_empty() { run.hello.name.clone() } else { format!("{} {}", run.hello.name, run.hello.version) };
     let content = content::fetch(spec, transport, &grant)?;
-    Ok(Review { name: name.to_string(), command: spec.command.clone(), title, answers_as: run.hello.name.clone(), grant, ignored, content })
+    Ok(Review { name: name.to_string(), target: target(spec), label: target_label(spec), url: spec.url.clone(), title, answers_as: run.hello.name.clone(), grant, ignored, content })
 }
 
 /// What a capability lets a plugin do, for the question that the user answers.
@@ -130,7 +161,7 @@ fn describe(cap: &str) -> &'static str {
 }
 
 pub fn show(r: &Review) -> String {
-    let mut out = format!("plugin {} ({})\ncommand: {}\n", r.name, r.title, quote_all(&r.command));
+    let mut out = format!("plugin {} ({})\n{}: {}\n", r.name, r.title, r.label, r.target);
     if r.grant.is_empty() {
         out.push_str("it offers nothing that this sx can use\n");
     } else {
@@ -177,6 +208,7 @@ pub fn approve(cfg: &mut Config, r: &Review) -> Result<(), String> {
     spec.caps = r.grant.clone();
     spec.approved_hash = content::hash(&r.content);
     spec.approved_name = r.answers_as.clone();
+    spec.approved_url = r.url.clone().unwrap_or_default();
     Ok(())
 }
 
@@ -194,7 +226,7 @@ pub fn status(cfg: &Config, name: &str, transport: &mut dyn Transport) -> Result
         Approval::Approved => "on",
         Approval::Changed => "on, the content changed: run sx plugin enable again to approve it",
     };
-    let mut lines = vec![format!("{name}: {state}"), format!("  command: {}", quote_all(&spec.command))];
+    let mut lines = vec![format!("{name}: {state}"), format!("  {}: {}", target_label(spec), target(spec))];
     match &live {
         Some(Ok(c)) => {
             if spec.caps.iter().any(|x| x == content::CAP) {
@@ -291,7 +323,7 @@ pub fn run(args: &[String]) -> ExitCode {
                 } else {
                     "on"
                 };
-                println!("{:<3}{name:<16} {state:<8} {}", i + 1, quote_all(&spec.command));
+                println!("{:<3}{name:<16} {state:<8} {}", i + 1, target(spec));
             }
             ExitCode::SUCCESS
         }
@@ -305,7 +337,24 @@ pub fn run(args: &[String]) -> ExitCode {
             }
             Err(e) => fail(e),
         },
-        ["add", ..] => fail("usage: sx plugin add <name> -- <command> [args]"),
+        ["add", name, "--url", url, flags @ ..] => {
+            let token_env = match flags {
+                [] => None,
+                ["--token-env", var] => Some(*var),
+                _ => return fail("usage: sx plugin add <name> --url <url> [--token-env <variable>]"),
+            };
+            match add_url(&mut cfg, name, url, token_env) {
+                Ok(()) => {
+                    let code = save(&cfg);
+                    if code == ExitCode::SUCCESS {
+                        log::ok_out(format!("added {name}, it is off until you run: sx plugin enable {name}"));
+                    }
+                    code
+                }
+                Err(e) => fail(e),
+            }
+        }
+        ["add", ..] => fail("usage: sx plugin add <name> -- <command> [args]  or  sx plugin add <name> --url <url> [--token-env <variable>]"),
         ["remove", name] => match remove(&mut cfg, name) {
             Ok(()) => {
                 hosts::forget(&dir);
@@ -372,9 +421,9 @@ pub fn run(args: &[String]) -> ExitCode {
         ["enable", name, flags @ ..] if flags.iter().all(|f| *f == "--yes") => {
             let Some(spec) = cfg.plugins.get(*name) else { return fail(format!("no plugin named {name}")) };
             let mut transport = review_transport(name, spec, &dir);
-            let r = match review(&cfg, name, &mut transport) {
+            let r = match review(&cfg, name, transport.as_mut()) {
                 Ok(r) => r,
-                Err(e) => return fail(with_stderr(vec![e], &transport.stderr).join("\n")),
+                Err(e) => return fail(with_stderr(vec![e], transport.stderr()).join("\n")),
             };
             eprint!("{}", show(&r));
             if r.grant.is_empty() {
@@ -415,10 +464,10 @@ pub fn run(args: &[String]) -> ExitCode {
             for name in names {
                 let Some(spec) = cfg.plugins.get(&name) else { return fail(format!("no plugin named {name}")) };
                 let mut transport = transport_for(&name, spec, &dir);
-                match status(&cfg, &name, &mut transport) {
+                match status(&cfg, &name, transport.as_mut()) {
                     Ok(lines) => {
                         bad |= lines.iter().any(|l| l.contains("fails:"));
-                        let mut lines = with_stderr(lines, &transport.stderr);
+                        let mut lines = with_stderr(lines, transport.stderr());
                         if stopped_by.as_deref() == Some(name.as_str()) {
                             lines.push("  ended the chain at the last refresh".to_string());
                         }

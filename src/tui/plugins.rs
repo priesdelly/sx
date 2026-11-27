@@ -99,8 +99,12 @@ impl App {
 
     pub(super) fn add_plugin(&mut self, text: &str) {
         let words: Vec<String> = text.split_whitespace().map(String::from).collect();
-        let Some((name, command)) = words.split_first() else { return self.fail("type a name and a command") };
-        match cmd::add(&mut self.cfg, name, command.to_vec()) {
+        let Some((name, command)) = words.split_first() else { return self.fail("type a name and a command or a URL") };
+        let added = match command {
+            [url] if crate::plugin::spec::is_url(url) => cmd::add_url(&mut self.cfg, name, url, None),
+            _ => cmd::add(&mut self.cfg, name, command.to_vec()),
+        };
+        match added {
             Ok(()) => {
                 self.save_plugins();
                 let at = self.plugin_names().iter().position(|n| n == name).unwrap_or(0);
@@ -144,7 +148,7 @@ impl App {
         if let Some(mode) = &self.plug_mock {
             return Box::new(crate::plugin::tests::mock(mode));
         }
-        Box::new(crate::plugin::review_transport(name, spec, &self.dir))
+        crate::plugin::review_transport(name, spec, &self.dir)
     }
 
     /// Starts the plugin once and asks what it may do. The plugin is on after the user says yes.
@@ -286,7 +290,7 @@ impl App {
                     Span::raw(format!("{name:<16} ")),
                     Span::styled(format!("{state:<8}"), Style::new().fg(color)),
                     Span::styled(format!("{:<30}", truncate(&caps_text(spec), 29)), Style::new().fg(Color::Cyan)),
-                    Span::styled(cmd::quote_all(&spec.command), dim),
+                    Span::styled(cmd::target(spec), dim),
                 ]))
             })
             .collect();
@@ -311,7 +315,7 @@ impl App {
         };
         let spec = &self.cfg.plugins[&name];
         let key = |t: &str| Span::styled(format!(" {t:<13}"), dim);
-        let mut lines = vec![Line::from(vec![key("command"), Span::raw(cmd::quote_all(&spec.command))])];
+        let mut lines = vec![Line::from(vec![key(cmd::target_label(spec)), Span::raw(cmd::target(spec))])];
         let approved = if spec.enabled { spec.caps.join(", ") } else { "nothing: it is off".to_string() };
         lines.push(Line::from(vec![key("approved"), Span::raw(approved)]));
         if let Some(e) = self.plug_cache.get(&name) {

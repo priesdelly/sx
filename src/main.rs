@@ -40,6 +40,7 @@ Usage:
   sx --dry-run [ssh args] <host>                              print the ssh command instead of running it
   sx plugin list                                              show the plugins and if they are on
   sx plugin add <name> -- <command> [args]                    save a plugin, it is off until you enable it
+  sx plugin add <name> --url <url> [--token-env <variable>]   save a plugin that is a server at a URL
   sx plugin enable <name> [--yes]                             start it once, show what it can do, and turn it on if you agree
   sx plugin disable <name>                                    turn it off and forget what you approved
   sx plugin remove <name>                                     delete the saved plugin

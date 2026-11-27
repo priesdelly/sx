@@ -19,10 +19,13 @@ ctrlc = "3.5.3"
 flate2 = "1.1.11"
 glob = "0.3.4"
 ratatui = "0.30.2"
+rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-native-certs = "0.8.5"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 sha2 = "0.11.2"
 toml = "1.2.1"
+tungstenite = { version = "0.30", features = ["rustls-tls-native-roots"] }
 
 [dev-dependencies]
 tempfile = "3.27.0"

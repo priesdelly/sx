@@ -3549,3 +3549,22 @@ fn an_environment_from_a_plugin_can_be_copied_and_the_copy_is_the_users_own() {
     key(&mut app, KeyCode::Enter);
     assert_eq!(app.env_focus, envs::EnvFocus::Fields, "the copy can be edited");
 }
+
+#[test]
+fn a_plugin_at_a_url_is_added_off_and_shown_with_its_url() {
+    let (_t, mut app) = app();
+    app.switch_tab(Tab::Plugins);
+    ctrl(&mut app, 'n');
+    typed(&mut app, "remote wss://plugins.example.com/sx");
+    key(&mut app, KeyCode::Enter);
+    let spec = &app.cfg.plugins["remote"];
+    assert_eq!(spec.url.as_deref(), Some("wss://plugins.example.com/sx"));
+    assert!(spec.command.is_empty() && !spec.enabled);
+    let screen = render(&mut app);
+    assert!(screen.contains("remote") && screen.contains("wss://plugins.example.com/sx") && screen.contains("url"), "{screen}");
+    ctrl(&mut app, 'n');
+    typed(&mut app, "plain ws://plugins.example.com");
+    key(&mut app, KeyCode::Enter);
+    assert!(app.shown_status().is_some_and(|(m, bad)| *bad && m.contains("this machine")), "a ws URL to another machine is refused");
+    assert!(!app.cfg.plugins.contains_key("plain"));
+}

@@ -23,7 +23,7 @@ impl App {
                     ),
                     InputKind::DuplicateEnv(from) => format!("copy of environment {from} as"),
                     InputKind::RenameEnv(from) => format!("rename environment {from} to"),
-                    InputKind::NewPlugin => "new plugin: a name, then its command".to_string(),
+                    InputKind::NewPlugin => "new plugin: a name, then its command or its URL".to_string(),
                 };
                 Line::from(vec![
                     Span::styled(format!(" {label}: "), Style::new().fg(Color::Cyan)),

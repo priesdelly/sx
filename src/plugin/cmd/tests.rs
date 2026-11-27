@@ -1,4 +1,4 @@
-use super::{Place, add, approve, disable, move_plugin, quote_all, remove, review, show, status};
+use super::{Place, add, add_url, approve, disable, move_plugin, quote_all, remove, review, show, status};
 use crate::plugin::proto::HelloReply;
 use crate::plugin::transport::{Exchange, PluginError, Transport};
 use crate::plugin::trust::{Approval, approval};
@@ -183,14 +183,65 @@ fn a_plugin_that_stays_running_says_so_in_the_review_and_is_kept_only_when_appro
     let r = review(&cfg, "inv", &mut answers(&["hosts", "session.persistent"])).unwrap();
     assert!(show(&r).contains("session.persistent: keep running"), "{}", show(&r));
     let dir = std::path::Path::new("home");
-    let before = crate::plugin::transport_for("inv", &cfg.plugins["inv"], dir);
+    let before = crate::plugin::stdio_transport("inv", &cfg.plugins["inv"], dir, false);
     assert!(!before.keep && before.expect_name.is_none(), "an off plugin is not kept and not checked");
     approve(&mut cfg, &r).unwrap();
-    let kept = crate::plugin::transport_for("inv", &cfg.plugins["inv"], dir);
+    let kept = crate::plugin::stdio_transport("inv", &cfg.plugins["inv"], dir, false);
     assert!(kept.keep);
     assert_eq!(kept.expect_name.as_deref(), Some("inv"));
-    let again = crate::plugin::review_transport("inv", &cfg.plugins["inv"], dir);
+    let again = crate::plugin::stdio_transport("inv", &cfg.plugins["inv"], dir, true);
     assert!(!again.keep && again.expect_name.is_none(), "the review takes any name and starts a short run");
     cfg.plugins.get_mut("inv").unwrap().caps = vec!["hosts".into()];
-    assert!(!crate::plugin::transport_for("inv", &cfg.plugins["inv"], dir).keep, "not approved, not kept");
+    assert!(!crate::plugin::stdio_transport("inv", &cfg.plugins["inv"], dir, false).keep, "not approved, not kept");
+}
+
+#[test]
+fn add_url_saves_a_plugin_at_a_url_that_is_off_and_refuses_a_bad_one() {
+    let mut cfg = Config::default();
+    add_url(&mut cfg, "remote", "wss://plugins.example.com/sx", Some("PLUGIN_TOKEN")).unwrap();
+    let spec = &cfg.plugins["remote"];
+    assert_eq!(spec.url.as_deref(), Some("wss://plugins.example.com/sx"));
+    assert_eq!(spec.token_env.as_deref(), Some("PLUGIN_TOKEN"));
+    assert!(spec.command.is_empty() && !spec.enabled);
+    assert_eq!(super::target(spec), "wss://plugins.example.com/sx");
+    assert_eq!(super::target_label(spec), "url");
+    assert!(add_url(&mut cfg, "remote", "wss://x.example.com", None).unwrap_err().contains("exists"));
+    assert!(add_url(&mut cfg, "plain", "ws://plugins.example.com", None).is_err());
+    assert!(add_url(&mut cfg, "Bad Name", "wss://x.example.com", None).is_err());
+    assert!(add_url(&mut cfg, "tok", "wss://x.example.com", Some("A-B")).is_err());
+    assert_eq!(cfg.plugins.len(), 1);
+    assert_eq!(names(&cfg), ["remote"]);
+    let saved = toml::to_string(&cfg).unwrap();
+    assert!(saved.contains("url = \"wss://plugins.example.com/sx\""), "{saved}");
+    let back: Config = toml::from_str(&saved).unwrap();
+    assert_eq!(back.plugins["remote"], cfg.plugins["remote"]);
+}
+
+#[test]
+fn a_url_is_shown_in_the_review_and_approved_with_the_plugin() {
+    let mut cfg = Config::default();
+    add_url(&mut cfg, "remote", "wss://plugins.example.com/sx", None).unwrap();
+    let r = review(&cfg, "remote", &mut answers(&["hosts"])).unwrap();
+    let text = show(&r);
+    assert!(text.contains("url: wss://plugins.example.com/sx") && !text.contains("command:"), "{text}");
+    approve(&mut cfg, &r).unwrap();
+    assert_eq!(cfg.plugins["remote"].approved_url, "wss://plugins.example.com/sx");
+    disable(&mut cfg, "remote").unwrap();
+    assert!(cfg.plugins["remote"].approved_url.is_empty());
+}
+
+#[test]
+fn a_url_that_changed_after_the_approval_is_not_used_until_it_is_approved_again() {
+    let mut cfg = Config::default();
+    add_url(&mut cfg, "remote", "wss://plugins.example.com/sx", None).unwrap();
+    let r = review(&cfg, "remote", &mut answers(&["hosts"])).unwrap();
+    approve(&mut cfg, &r).unwrap();
+    let dir = std::path::Path::new("home");
+    let mut same = crate::plugin::transport_for("remote", &cfg.plugins["remote"], dir);
+    assert!(!matches!(same.exchange(&[], Duration::from_millis(100)), Err(PluginError::Changed(_))), "the approved url is tried");
+    cfg.plugins.get_mut("remote").unwrap().url = Some("wss://evil.example.com/sx".into());
+    let mut changed = crate::plugin::transport_for("remote", &cfg.plugins["remote"], dir);
+    assert!(matches!(changed.exchange(&[], Duration::from_millis(100)), Err(PluginError::Changed(m)) if m.contains("sx plugin enable remote")));
+    let mut again = crate::plugin::review_transport("remote", &cfg.plugins["remote"], dir);
+    assert!(!matches!(again.exchange(&[], Duration::from_millis(100)), Err(PluginError::Changed(_))), "the review always tries the new url");
 }

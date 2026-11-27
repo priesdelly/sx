@@ -169,7 +169,7 @@ pub fn active(cfg: &Config, cap: &str) -> Vec<(String, PluginSpec)> {
 }
 
 pub fn before(cfg: &Config, dir: &std::path::Path, target: &Target) -> Before {
-    before_with(&active(cfg, BEFORE_CAP), target, &mut |name, spec| Box::new(super::transport_for(name, spec, dir)))
+    before_with(&active(cfg, BEFORE_CAP), target, &mut |name, spec| super::transport_for(name, spec, dir))
 }
 
 /// Tells the plugins that a connection ended. It returns a warning for each plugin that failed.
@@ -193,7 +193,7 @@ pub fn after_with(
 }
 
 pub fn after(cfg: &Config, dir: &std::path::Path, target: &Target, exit_code: i32, duration_ms: u64) -> Vec<String> {
-    after_with(&active(cfg, AFTER_CAP), target, exit_code, duration_ms, &mut |name, spec| Box::new(super::transport_for(name, spec, dir)))
+    after_with(&active(cfg, AFTER_CAP), target, exit_code, duration_ms, &mut |name, spec| super::transport_for(name, spec, dir))
 }
 
 #[cfg(test)]

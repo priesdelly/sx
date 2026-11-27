@@ -20,6 +20,7 @@ It grows with each thing a plugin can do.
 - [Providing environments](#providing-environments)
 - [Connection hooks](#connection-hooks)
 - [Staying running](#staying-running)
+- [A plugin at a URL](#a-plugin-at-a-url)
 - [Versions and other transports](#versions-and-other-transports)
 - [Advice for authors](#advice-for-authors)
 
@@ -63,6 +64,7 @@ Fields that sx does not know are ignored, so a plugin can add its own.
 The command is an argument list. sx never gives it to a shell.
 A command such as `ssh box my-plugin` runs the plugin on another machine.
 The lines then travel through ssh.
+A plugin can also be a server at a URL (see [A plugin at a URL](#a-plugin-at-a-url)).
 
 The plugin gets a short environment.
 It has `PATH`, the home directory variables, `SX_PLUGIN_NAME`, `SX_PROTOCOL` and `SX_HOME` (the config directory of sx).
@@ -400,9 +402,13 @@ The user saves it in `config.toml` as a `[plugins.<name>]` table:
 | Key | Meaning |
 |---|---|
 | `command` | The program and its arguments, as a list. |
+| `url` | The address of a plugin that is a WebSocket server. A plugin has a `command` or a `url`, and not both. |
+| `token_env` | With a `url`: the name of the environment variable that holds the token. |
 | `enabled` | The plugin is used only when this is `true`. |
 | `caps` | The capabilities that the user approved. |
 | `approved_hash` | The hash of the content that the user approved. |
+| `approved_name` | The name that the plugin gave in `hello` when the user approved it. |
+| `approved_url` | The `url` that the user approved. |
 | `timeout_ms` | The time for one request. The default is 5000, the least is 100 and the most is 120000. |
 | `pass_env` | Names of extra environment variables that the plugin may see. |
 
@@ -428,6 +434,7 @@ The user manages plugins with `sx plugin`:
 | Command | What it does |
 |---|---|
 | `sx plugin add <name> -- <command> [args]` | Saves the plugin. It is off. |
+| `sx plugin add <name> --url <url> [--token-env <variable>]` | Saves a plugin that is a WebSocket server. It is off. |
 | `sx plugin enable <name> [--yes]` | Starts the plugin and shows its name, its version, its capabilities and its snippets. It turns the plugin on when the user agrees. Run it again to approve snippets that changed. |
 | `sx plugin status [name]` | Starts the plugin and shows what it offers and which capabilities are approved. It shows the number of snippets, profiles and environments, the size of the snippets, and if they are the approved ones. It also shows the first lines of its stderr. |
 | `sx plugin refresh` | Runs the chain of the plugins and saves what they changed. It also asks the plugins for their snippets, profiles and environments and says if the content is not the approved content. |
@@ -651,6 +658,30 @@ The process lives as long as sx runs.
 In the TUI, one process serves the whole session.
 For `sx <host>`, the hook before ssh and the hook after it use the same process, and it ends when sx ends.
 
+## A plugin at a URL
+
+A plugin can be a WebSocket server instead of a command.
+sx starts nothing: the user, or a service manager, keeps the server running.
+This suits a plugin that is slow to start, or one that serves many users.
+The user adds it with `sx plugin add <name> --url <url>`.
+
+- Each message is one text frame, with the same JSON as a line on stdio.
+  A frame that is not text is an error, and a message can have 4 MiB at most.
+- sx connects for each run, says `hello`, sends the requests one by one, and closes the connection.
+  Its `hello` says `"transports":["websocket"]`.
+  The plugin has no stderr, so a plugin at a URL logs where it likes.
+- `wss://` is checked with the certificates of the system.
+  `ws://` is for this machine only: `localhost`, `127.0.0.1` and `::1`.
+  sx refuses a URL with a user name or a password in it.
+- The token comes from an environment variable of sx, which `token_env` names.
+  sx sends it as `Authorization: Bearer <token>` in the request that opens the connection.
+  The token is never in the URL or in `config.toml`.
+  A plugin with a `token_env` that is empty or not set is not used.
+- The user approves the `url`.
+  A plugin whose `url` is not the approved one is not used until the user runs `sx plugin enable` again.
+- `session.persistent` has no use at a URL, because the server already runs.
+  The capabilities, the hooks, the limits and the times are the same as for a command.
+
 ## Versions and other transports
 
 The message format has a version, and `v` is `1` today.
@@ -658,9 +689,10 @@ In `hello`, sx lists the versions it knows in `protocols`, and the plugin picks 
 If the plugin picks a version that sx does not know, sx stops the run.
 A later version of sx can know more versions, and it can keep the old ones.
 
-`transports` says how the lines travel.
-sx knows `stdio` only, which is stdin and stdout of a command.
-The messages do not depend on it, so a plugin that speaks over another transport later uses the same messages.
+`transports` says how the messages travel.
+sx knows `stdio`, which is stdin and stdout of a command, and `websocket`, which is text frames at a URL.
+The user's config decides which one sx uses, and sx names it in its `hello`.
+The messages do not depend on it, so a plugin uses the same messages over both.
 
 ## Advice for authors
 

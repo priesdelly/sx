@@ -12,6 +12,8 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+pub mod websocket;
+
 use super::proto::{self, CAP_PERSISTENT, ErrorCode, HelloReply, MAX_LINE, MAX_STDERR, PROTO_VERSION, PROTOCOLS, Reply, Request, TRANSPORT_STDIO};
 
 /// Why a run with a plugin failed.
@@ -19,6 +21,10 @@ use super::proto::{self, CAP_PERSISTENT, ErrorCode, HelloReply, MAX_LINE, MAX_ST
 pub enum PluginError {
     /// The command did not start.
     Spawn(String),
+    /// The plugin at a URL cannot be reached.
+    Connect(String),
+    /// What the user approved is not what is saved now. The plugin is not used.
+    Changed(String),
     /// The plugin did not answer in time. sx stopped it.
     Timeout,
     Io(String),
@@ -40,6 +46,8 @@ impl fmt::Display for PluginError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             PluginError::Spawn(e) => write!(f, "cannot start the plugin: {e}"),
+            PluginError::Connect(e) => write!(f, "cannot connect to the plugin: {e}"),
+            PluginError::Changed(e) => write!(f, "{e}"),
             PluginError::Timeout => write!(f, "the plugin did not answer in time"),
             PluginError::Io(e) => write!(f, "cannot talk to the plugin: {e}"),
             PluginError::LineTooLong => write!(f, "the plugin wrote a line over {MAX_LINE} bytes"),
@@ -185,22 +193,46 @@ fn call(stdin: &mut ChildStdin, rx: &Receiver<Ev>, deadline: Instant, id: u64, r
             continue;
         }
         return match event {
-        Ok(Ev::Line(bytes)) => {
-            let frame = proto::decode(&bytes).map_err(PluginError::BadReply)?;
-            if frame.v != PROTO_VERSION {
-                return Err(PluginError::BadReply(format!("message version {}", frame.v)));
-            }
-            if frame.id != id {
-                return Err(PluginError::BadReply(format!("the reply has id {}, the request has id {id}", frame.id)));
-            }
-            Ok(frame.body)
-        }
+        Ok(Ev::Line(bytes)) => read_reply(&bytes, id),
         Ok(Ev::TooLong) => Err(PluginError::LineTooLong),
         Ok(Ev::Eof) | Err(RecvTimeoutError::Disconnected) => Err(PluginError::Closed),
         Ok(Ev::Fail(e)) => Err(PluginError::Io(e)),
         Err(RecvTimeoutError::Timeout) => Err(PluginError::Timeout),
         };
     }
+}
+
+/// Reads one reply. Its version and its id must be right.
+fn read_reply(bytes: &[u8], id: u64) -> Result<Reply, PluginError> {
+    let frame = proto::decode(bytes).map_err(PluginError::BadReply)?;
+    if frame.v != PROTO_VERSION {
+        return Err(PluginError::BadReply(format!("message version {}", frame.v)));
+    }
+    if frame.id != id {
+        return Err(PluginError::BadReply(format!("the reply has id {}, the request has id {id}", frame.id)));
+    }
+    Ok(frame.body)
+}
+
+/// The first message of a run.
+fn hello_request(transport: &str) -> Request {
+    Request::Hello { sx_version: env!("CARGO_PKG_VERSION").to_string(), protocols: PROTOCOLS.to_vec(), transports: vec![transport.to_string()] }
+}
+
+/// Checks the answer to hello. `expect` is the name that the user approved: another name is an error.
+fn accept_hello(reply: Reply, expect: Option<&str>) -> Result<HelloReply, PluginError> {
+    let hello = match reply {
+        Reply::Hello(h) => h,
+        Reply::Error { code, message } => return Err(PluginError::Plugin { code, message }),
+        _ => return Err(PluginError::BadReply("the first reply is not hello".into())),
+    };
+    if !PROTOCOLS.contains(&hello.protocol) {
+        return Err(PluginError::NoCommonVersion(hello.protocol));
+    }
+    if let Some(want) = expect.filter(|w| *w != hello.name) {
+        return Err(PluginError::Identity { expected: want.to_string(), got: hello.name });
+    }
+    Ok(hello)
 }
 
 /// A running plugin: the process and the pipes to it.
@@ -244,23 +276,8 @@ impl Session {
 
     /// Says hello. `expect` is the name that the user approved: another name is an error.
     fn handshake(&mut self, deadline: Instant, expect: Option<&str>) -> Result<(), PluginError> {
-        let hello = Request::Hello {
-            sx_version: env!("CARGO_PKG_VERSION").to_string(),
-            protocols: PROTOCOLS.to_vec(),
-            transports: vec![TRANSPORT_STDIO.to_string()],
-        };
-        let hello = match call(&mut self.stdin, &self.rx, deadline, 1, &hello, true)? {
-            Reply::Hello(h) => h,
-            Reply::Error { code, message } => return Err(PluginError::Plugin { code, message }),
-            _ => return Err(PluginError::BadReply("the first reply is not hello".into())),
-        };
-        if !PROTOCOLS.contains(&hello.protocol) {
-            return Err(PluginError::NoCommonVersion(hello.protocol));
-        }
-        if let Some(want) = expect.filter(|w| *w != hello.name) {
-            return Err(PluginError::Identity { expected: want.to_string(), got: hello.name });
-        }
-        self.hello = Some(hello);
+        let reply = call(&mut self.stdin, &self.rx, deadline, 1, &hello_request(TRANSPORT_STDIO), true)?;
+        self.hello = Some(accept_hello(reply, expect)?);
         Ok(())
     }
 

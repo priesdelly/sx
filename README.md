@@ -502,6 +502,7 @@ The command can also run the program on another machine, for example `ssh box my
 
 ```sh
 sx plugin add <name> -- <command> [args]   # save a plugin, it is off
+sx plugin add <name> --url <url> [--token-env <variable>]  # save a plugin that is a server at a URL
 sx plugin enable <name>                    # start it once, show what it can do, and turn it on if you agree
 sx plugin status [name]                    # start it and show what it offers
 sx plugin refresh                          # ask the plugins for the host list now
@@ -637,6 +638,15 @@ A hook runs for `sx <host>` and for a connection from the TUI.
 A hook that fails, or does not answer in time, never stops the connection.
 sx shows a warning and goes on.
 Only an answer that refuses the connection stops it.
+
+### A plugin at a URL
+
+A plugin can also be a WebSocket server that is already running.
+sx starts nothing for it.
+Add it with `--url`, and give the name of an environment variable if the server needs a token.
+sx sends the token as a bearer token when it connects.
+An address that starts with `wss://` works for any host, and `ws://` works for this machine only.
+You approve the address when you enable the plugin, and a plugin whose address changed is not used until you enable it again.
 
 ### A plugin that keeps running
 

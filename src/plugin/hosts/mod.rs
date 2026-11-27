@@ -391,7 +391,7 @@ pub fn forget(dir: &Path) {
 /// Runs the chain with the plugins of the config and saves the result. When a plugin fails, the file
 /// is left as it was: a list made without that plugin would lose its hosts.
 pub fn refresh(cfg: &Config, dir: &Path, base: &[HostEntry]) -> Refreshed {
-    refresh_with(cfg, dir, base, &mut |name, spec| Box::new(super::transport_for(name, spec, dir)))
+    refresh_with(cfg, dir, base, &mut |name, spec| super::transport_for(name, spec, dir))
 }
 
 pub fn refresh_with(

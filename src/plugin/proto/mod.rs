@@ -26,8 +26,11 @@ pub const CAP_PERSISTENT: &str = "session.persistent";
 /// The capabilities that this sx can use. A plugin may offer others, and sx ignores them.
 pub const KNOWN_CAPS: &[&str] = &["hosts", "snippets", "profiles", "envs", "hook.before_connect", "hook.after_disconnect", CAP_PERSISTENT];
 
-/// The only transport that exists today.
+/// A plugin that is a command: sx writes on its stdin and reads its stdout.
 pub const TRANSPORT_STDIO: &str = "stdio";
+
+/// A plugin that is a WebSocket server at a URL.
+pub const TRANSPORT_WEBSOCKET: &str = "websocket";
 
 /// One message with its header. The body is flattened, so `type` and the body fields sit next to
 /// `v` and `id` in the same JSON object.

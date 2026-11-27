@@ -299,7 +299,7 @@ pub struct Found {
 
 /// Asks every plugin that is on with `snippets` approved, and marks the ones whose text changed.
 pub fn refresh(cfg: &Config, dir: &Path) -> Vec<(String, Result<Found, String>)> {
-    refresh_with(cfg, dir, &mut |name, spec| Box::new(super::transport_for(name, spec, dir)))
+    refresh_with(cfg, dir, &mut |name, spec| super::transport_for(name, spec, dir))
 }
 
 pub fn refresh_with(cfg: &Config, dir: &Path, make: &mut dyn FnMut(&str, &PluginSpec) -> Box<dyn Transport>) -> Vec<(String, Result<Found, String>)> {
