@@ -3456,3 +3456,96 @@ fn the_plugins_tab_fits_the_tab_bar_and_a_click_on_it_opens_it() {
     click(&mut app, r.x + 1, r.y);
     assert_eq!(app.tab, Tab::Plugins);
 }
+
+/// An app that has a profile and an environment from the plugin `inv`.
+fn with_plugin_profile_and_env() -> (tempfile::TempDir, App) {
+    let (t, mut app) = app();
+    let content: crate::plugin::content::Content = serde_json::from_value(serde_json::json!({
+        "profiles": [{"name": "ops", "snippets": ["aliases"], "prompt": "fino", "themes": [], "title": true}],
+        "envs": [{"name": "live", "label": "LIVE", "color": "red", "patterns": ["web*"], "features": ["badge", "confirm"], "guard": ["rm -r*"]}],
+    }))
+    .unwrap();
+    crate::plugin::content::store(&app.dir, "inv", content).unwrap();
+    app.cfg.plugin_profiles = crate::plugin::content::profiles(&app.dir);
+    app.cfg.plugin_envs = crate::plugin::content::envs(&app.dir);
+    (t, app)
+}
+
+#[test]
+fn a_profile_from_a_plugin_is_listed_read_only_and_cannot_be_changed() {
+    let (_t, mut app) = with_plugin_profile_and_env();
+    app.switch_tab(Tab::Profiles);
+    let own = app.cfg.profiles.len();
+    assert_eq!(app.profile_names().len(), own + 1);
+    app.prof_state.select(Some(own));
+    let screen = render(&mut app);
+    assert!(screen.contains("inv/ops") && screen.contains("read-only, ^Y copies"), "{screen}");
+    let before = app.cfg.clone();
+    ctrl(&mut app, 'd');
+    assert!(matches!(app.mode, Mode::Normal), "no question to delete it");
+    assert!(app.shown_status().is_some_and(|(m, bad)| *bad && m.contains("read-only") && m.contains("inv")));
+    app.prof_focus = ProfFocus::Snippets;
+    key(&mut app, KeyCode::Char(' '));
+    app.prof_focus = ProfFocus::Prompt;
+    key(&mut app, KeyCode::Down);
+    key(&mut app, KeyCode::Enter);
+    key(&mut app, KeyCode::Char(' '));
+    app.toggle_terminal(false);
+    assert_eq!(app.cfg.profiles, before.profiles, "nothing of the user changed");
+    assert_eq!(app.cfg.plugin_profiles, before.plugin_profiles);
+    assert!(app.cfg.profile("inv/ops").is_some_and(|p| p.prompt.as_deref() == Some("fino")), "and it still reads right");
+}
+
+#[test]
+fn a_profile_from_a_plugin_can_be_copied_and_the_copy_is_the_users_own() {
+    let (_t, mut app) = with_plugin_profile_and_env();
+    app.switch_tab(Tab::Profiles);
+    let own = app.cfg.profiles.len();
+    app.prof_state.select(Some(own));
+    ctrl(&mut app, 'y');
+    assert!(matches!(&app.mode, Mode::Input(InputKind::DuplicateProfile(from), name) if from == "inv/ops" && name == "ops-copy"), "{:?}", app.mode);
+    key(&mut app, KeyCode::Enter);
+    let copy = &app.cfg.profiles["ops-copy"];
+    assert_eq!((copy.prompt.as_deref(), copy.snippets.as_slice()), (Some("fino"), ["inv/aliases".to_string()].as_slice()));
+    assert_eq!(app.selected_profile().as_deref(), Some("ops-copy"));
+    app.toggle_terminal(false);
+    assert!(!app.cfg.profiles["ops-copy"].title, "the copy can be changed");
+    assert!(app.cfg.plugin_profiles["inv/ops"].title, "the original cannot");
+}
+
+#[test]
+fn an_environment_from_a_plugin_is_listed_read_only_and_cannot_be_changed() {
+    let (_t, mut app) = with_plugin_profile_and_env();
+    app.switch_tab(Tab::Envs);
+    let own = app.cfg.envs.len();
+    assert_eq!(app.env_names().len(), own + 1);
+    app.env_state.select(Some(own));
+    let screen = render(&mut app);
+    assert!(screen.contains("inv/live") && screen.contains("LIVE") && screen.contains("read-only, ^Y copies") && screen.contains("rm -r*"), "{screen}");
+    let before = app.cfg.clone();
+    key(&mut app, KeyCode::Enter);
+    assert_eq!(app.env_focus, envs::EnvFocus::List, "the fields are not opened");
+    assert!(app.shown_status().is_some_and(|(m, bad)| *bad && m.contains("read-only")));
+    for c in ['d', 'r'] {
+        ctrl(&mut app, c);
+        assert!(matches!(app.mode, Mode::Normal), "ctrl-{c} opens nothing");
+    }
+    assert_eq!(app.cfg.envs, before.envs);
+    assert_eq!(app.cfg.plugin_envs, before.plugin_envs);
+}
+
+#[test]
+fn an_environment_from_a_plugin_can_be_copied_and_the_copy_is_the_users_own() {
+    let (_t, mut app) = with_plugin_profile_and_env();
+    app.switch_tab(Tab::Envs);
+    let own = app.cfg.envs.len();
+    app.env_state.select(Some(own));
+    ctrl(&mut app, 'y');
+    assert!(matches!(&app.mode, Mode::Input(InputKind::DuplicateEnv(from), name) if from == "inv/live" && name == "live-copy"), "{:?}", app.mode);
+    key(&mut app, KeyCode::Enter);
+    let copy = &app.cfg.envs["live-copy"];
+    assert_eq!((copy.label.as_str(), copy.guard.as_slice()), ("LIVE", ["rm -r*".to_string()].as_slice()));
+    assert_eq!(app.selected_env().as_deref(), Some("live-copy"));
+    key(&mut app, KeyCode::Enter);
+    assert_eq!(app.env_focus, envs::EnvFocus::Fields, "the copy can be edited");
+}

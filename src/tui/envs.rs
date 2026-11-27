@@ -50,7 +50,15 @@ pub(super) fn badge_style(color: &str) -> Style {
 
 impl App {
     pub(super) fn env_names(&self) -> Vec<String> {
-        self.cfg.envs.keys().cloned().collect()
+        self.cfg.envs.keys().chain(self.cfg.plugin_envs.keys()).cloned().collect()
+    }
+
+    /// True, with a message, when the selected environment comes from a plugin. It cannot be changed.
+    fn env_readonly(&mut self) -> bool {
+        let Some(n) = self.selected_env().filter(|n| !self.cfg.envs.contains_key(n)) else { return false };
+        let plugin = n.split('/').next().unwrap_or_default();
+        self.fail(format!("{n} is read-only, it comes from the plugin {plugin}. Ctrl-Y makes a copy you can change"));
+        true
     }
 
     pub(super) fn selected_env(&self) -> Option<String> {
@@ -69,7 +77,7 @@ impl App {
         let text = self
             .selected_env()
             .and_then(|n| {
-                let e = self.cfg.envs.get(&n)?;
+                let e = self.cfg.env(&n)?;
                 Some(match self.env_field {
                     0 => e.label.clone(),
                     1 => e.color.clone(),
@@ -172,6 +180,9 @@ impl App {
     }
 
     fn focus_env_field(&mut self, field: usize) {
+        if self.env_readonly() {
+            return;
+        }
         self.env_field = field.min(FIELDS.len() - 1);
         self.env_focus = EnvFocus::Fields;
         self.load_env_buf();
@@ -185,7 +196,7 @@ impl App {
         if self.global_nav(k) {
             return;
         }
-        let len = self.cfg.envs.len();
+        let len = self.env_names().len();
         match k.code {
             KeyCode::Up => {
                 Self::move_sel(&mut self.env_state, len, -1);
@@ -199,15 +210,22 @@ impl App {
             KeyCode::Char('n') if ctrl => self.mode = Mode::Input(InputKind::NewEnv, String::new()),
             KeyCode::Char('y') if ctrl => {
                 if let Some(n) = self.selected_env() {
-                    self.mode = Mode::Input(InputKind::DuplicateEnv(n.clone()), format!("{n}-copy"));
+                    let base = n.rsplit('/').next().unwrap_or(&n).to_string();
+                    self.mode = Mode::Input(InputKind::DuplicateEnv(n.clone()), format!("{base}-copy"));
                 }
             }
             KeyCode::Char('r') if ctrl => {
+                if self.env_readonly() {
+                    return;
+                }
                 if let Some(n) = self.selected_env() {
                     self.mode = Mode::Input(InputKind::RenameEnv(n.clone()), n);
                 }
             }
             KeyCode::Char('d') if ctrl => {
+                if self.env_readonly() {
+                    return;
+                }
                 if let Some(n) = self.selected_env() {
                     self.mode = Mode::Confirm(Pending::Env(n));
                 }
@@ -262,7 +280,7 @@ impl App {
     pub(super) fn mouse_envs(&mut self, x: u16, y: u16, wheel: Option<isize>, click: bool) {
         let (list, fields) = (self.hits.env_list, self.hits.env_fields);
         if let Some(d) = wheel {
-            let len = self.cfg.envs.len();
+            let len = self.env_names().len();
             Self::move_sel(&mut self.env_state, len, d);
             self.load_env_buf();
             return;
@@ -272,7 +290,7 @@ impl App {
         }
         if inside(list, x, y) {
             let i = self.env_state.offset() + (y - list.y) as usize;
-            if i < self.cfg.envs.len() {
+            if i < self.env_names().len() {
                 self.env_state.select(Some(i));
                 self.env_focus = EnvFocus::List;
                 self.load_env_buf();
@@ -296,22 +314,28 @@ impl App {
     pub(super) fn draw_envs(&mut self, f: &mut Frame, area: Rect) {
         let [left, right] = Layout::horizontal([Constraint::Length(28), Constraint::Min(20)]).areas(area);
 
-        let block = Block::bordered().title(" Environments ");
+        let mut block = Block::bordered().title(" Environments ");
+        if self.selected_env().is_some_and(|n| !self.cfg.envs.contains_key(&n)) {
+            block = block.title_bottom(Line::styled(" read-only, ^Y copies ", Style::new().fg(Color::Yellow)));
+        }
         let inner = block.inner(left);
         self.hits.env_list = inner;
         let items: Vec<ListItem> = self
             .cfg
             .envs
             .iter()
-            .map(|(name, env)| {
+            .map(|(name, env)| (name, env, true))
+            .chain(self.cfg.plugin_envs.iter().map(|(name, env)| (name, env, false)))
+            .map(|(name, env, own)| {
                 let badge = format!(" {} ", env.label_for(name));
-                ListItem::new(Line::from(vec![Span::styled(badge, badge_style(&env.color)), Span::raw(format!(" {name}"))]))
+                let text = if own { Style::new() } else { Style::new().fg(Color::Cyan) };
+                ListItem::new(Line::from(vec![Span::styled(badge, badge_style(&env.color)), Span::styled(format!(" {name}"), text)]))
             })
             .collect();
         let hl = if self.env_focus == EnvFocus::List { Modifier::REVERSED } else { Modifier::BOLD };
         let list = List::new(items).block(block).highlight_style(Style::new().add_modifier(hl));
         f.render_stateful_widget(list, left, &mut self.env_state);
-        Self::scrollbar(f, Rect { x: left.x, width: left.width, ..inner }, self.cfg.envs.len(), self.env_state.offset());
+        Self::scrollbar(f, Rect { x: left.x, width: left.width, ..inner }, self.env_names().len(), self.env_state.offset());
 
         let focused = self.env_focus == EnvFocus::Fields;
         let border = if focused { Color::Cyan } else { Color::Reset };
@@ -328,7 +352,7 @@ impl App {
             self.hits.env_fields = Rect::default();
             return;
         };
-        let env = self.cfg.envs.get(&name).cloned().unwrap_or_else(|| Env::new("white", &[]));
+        let env = self.cfg.env(&name).cloned().unwrap_or_else(|| Env::new("white", &[]));
         let block = Block::bordered().title(format!(" {name} ")).border_style(Style::new().fg(border));
         let inner = block.inner(right);
         f.render_widget(block, right);

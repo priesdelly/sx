@@ -429,7 +429,7 @@ impl Config {
 
     /// Copies a profile's snippets and prompt under a new name. Hosts keep pointing at the original.
     pub fn duplicate_profile(&mut self, from: &str, to: &str) -> Result<(), String> {
-        let source = self.profiles.get(from).cloned().ok_or_else(|| format!("no profile {from}"))?;
+        let source = self.profile(from).cloned().ok_or_else(|| format!("no profile {from}"))?;
         self.add_profile(to)?;
         self.profiles.insert(to.to_string(), source);
         Ok(())

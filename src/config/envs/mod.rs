@@ -333,7 +333,7 @@ impl Config {
 
     /// Copies an environment under a new name. Hosts keep their tag on the original.
     pub fn duplicate_env(&mut self, from: &str, to: &str) -> Result<(), String> {
-        let source = self.envs.get(from).cloned().ok_or_else(|| format!("no environment {from}"))?;
+        let source = self.env(from).cloned().ok_or_else(|| format!("no environment {from}"))?;
         self.add_env(to, source)
     }
 

@@ -179,6 +179,10 @@ Each profile has its own prompt and snippets.
 - `Ctrl-G` makes it the default.
 - `Ctrl-E` edits the selected prompt theme.
 
+A profile from a plugin shows in the list in the same page, in another color, with the name of the plugin in front of its name.
+You cannot change it or delete it.
+`Ctrl-Y` copies it to a profile of your own, and you can change the copy.
+
 ### Envs page
 
 The Envs page is where you make and edit environments.
@@ -192,6 +196,10 @@ The host name patterns of an environment suggest its tag in the host list.
 - `Ctrl-Y` copies the selected environment.
 - `Ctrl-R` renames it.
 - `Ctrl-D` deletes it.
+
+An environment from a plugin shows in the list in the same page, in another color, with the name of the plugin in front of its name.
+You cannot change it, rename it or delete it.
+`Ctrl-Y` copies it to an environment of your own, and you can change the copy.
 
 ### Plugins page
 
