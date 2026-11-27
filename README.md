@@ -77,7 +77,7 @@ sx [ssh args] <host>                                                 # like ssh,
 sx <host> --options <name>                                           # use the options named <name>, saved for the host (Ctrl-O in the TUI)
 sx --dry-run [ssh args] <host>                                       # print the ssh command, do not run it
 sx init [--presets]                                                  # create the snippet presets and the default profile, --presets adds the missing presets (off) and updates the older ones
-sx plugin <list|add|enable|disable|remove|status|refresh|move> ...    # manage the plugins, see Plugins
+sx plugin <list|add|enable|disable|remove|status|refresh|move|init> ...  # manage the plugins, see Plugins
 sx completions <bash|zsh|fish|powershell|nushell>                    # print a completion script
 sx completions --install [bash|zsh|fish|powershell|nushell] [--yes]  # set up shell completion (asks first)
 sx --version                                                         # print the sx version (ssh's -V shows the ssh one)
@@ -509,8 +509,12 @@ sx plugin move <name> <first|last|up|down> # change the order in which the plugi
 sx plugin list                             # show the saved plugins and if they are on
 sx plugin disable <name>                   # turn it off and forget what you approved
 sx plugin remove <name>                    # delete it
+sx plugin init <bash|python|node>          # write an example plugin to the current directory
 ```
 
+`init` writes a small example plugin and says how to add it.
+The examples are in `examples/plugins/`.
+The Python and Node examples add a host and a snippet, and the bash example adds a snippet.
 The Plugins page of the TUI does the same.
 A plugin is off until you turn it on.
 `enable` asks you first, and `--yes` skips the question.

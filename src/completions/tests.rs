@@ -45,7 +45,7 @@ fn plugin_completes_its_subcommands_and_the_saved_names() {
         }
         candidates(&words, &hosts(), &c)
     };
-    assert_eq!(run("plugin "), ["add", "disable", "enable", "list", "move", "refresh", "remove", "status"]);
+    assert_eq!(run("plugin "), ["add", "disable", "enable", "init", "list", "move", "refresh", "remove", "status"]);
     assert_eq!(run("plugin st"), ["status"]);
     assert_eq!(run("plugin enable "), ["inventory", "tools"]);
     assert_eq!(run("plugin move "), ["inventory", "tools"]);
@@ -53,6 +53,8 @@ fn plugin_completes_its_subcommands_and_the_saved_names() {
     assert!(run("plugin refresh ").is_empty(), "refresh takes no name");
     assert_eq!(run("plugin remove i"), ["inventory"]);
     assert_eq!(run("plugin enable tools "), ["--yes"]);
+    assert_eq!(run("plugin init "), ["bash", "node", "python"]);
+    assert_eq!(run("plugin init py"), ["python"]);
     assert!(run("plugin add ").is_empty());
     assert!(run("plugin list ").is_empty());
 }

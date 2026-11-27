@@ -10,6 +10,7 @@ use std::process::ExitCode;
 use crate::config::{self, Config};
 use crate::log;
 
+use super::examples;
 use super::hosts;
 use super::content::{self, Content};
 use super::proto::KNOWN_CAPS;
@@ -18,7 +19,7 @@ use super::transport::Transport;
 use super::trust::{self, Approval};
 use super::transport_for;
 
-pub const USAGE: &str = "usage: sx plugin list | add <name> -- <command> [args] | remove <name> | enable <name> [--yes] | disable <name> | status [name] | refresh | move <name> <first|last|up|down>";
+pub const USAGE: &str = "usage: sx plugin list | add <name> -- <command> [args] | remove <name> | enable <name> [--yes] | disable <name> | status [name] | refresh | move <name> <first|last|up|down> | init <bash|python|node>";
 
 pub fn add(cfg: &mut Config, name: &str, command: Vec<String>) -> Result<(), String> {
     check_name(name)?;
@@ -421,6 +422,19 @@ pub fn run(args: &[String]) -> ExitCode {
             }
             if bad { ExitCode::FAILURE } else { ExitCode::SUCCESS }
         }
+        ["init", language] => {
+            let Ok(here) = std::env::current_dir() else { return fail("cannot find the current directory") };
+            match examples::init(language, &here) {
+                Ok(path) => {
+                    let runner = examples::find(language).map_or("", |e| e.runner);
+                    log::ok_out(format!("wrote {}", path.display()));
+                    println!("add it with: sx plugin add example -- {runner} {}", quote(&path.display().to_string()));
+                    ExitCode::SUCCESS
+                }
+                Err(e) => fail(e),
+            }
+        }
+        ["init", ..] => fail(format!("usage: sx plugin init <{}>", examples::languages().join("|"))),
         _ => fail(USAGE),
     }
 }
