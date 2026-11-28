@@ -149,3 +149,14 @@ fn a_second_run_does_not_add_the_host_twice() {
         assert_eq!(list.iter().filter(|h| h.alias == "example1").count(), 1, "{}", e.language);
     }
 }
+
+#[test]
+fn every_example_has_a_readme_that_says_how_to_add_it() {
+    for e in &EXAMPLES {
+        let (_, text) = e.files.iter().find(|(n, _)| *n == "README.md").unwrap_or_else(|| panic!("{} {} has a README", e.language, e.transport));
+        let add = if e.url.is_some() { "sx plugin add example --url ws://127.0.0.1:8765" } else { "sx plugin add example -- " };
+        assert!(text.contains(add) && text.contains("sx plugin enable example"), "{} {}", e.language, e.transport);
+        assert!(text.contains(&format!("sx plugin init {} ", e.language)) || text.contains(&format!("sx plugin init {}` ", e.language)), "{} {} names its init command", e.language, e.transport);
+        assert_eq!(text.contains("--token-env"), e.url.is_some(), "only a server has a token");
+    }
+}
