@@ -13,19 +13,31 @@ pub struct Example {
     pub folder: &'static str,
     /// The files of the project: a path inside the folder, and the text.
     pub files: &'static [(&'static str, &'static str)],
-    /// The command that starts the plugin, given the folder of the project.
+    /// The command that starts the plugin, given the folder of the project. For a plugin that is a
+    /// server, it starts the server.
     pub command: fn(&Path) -> Vec<String>,
+    /// The address of the server, when the plugin is a WebSocket server. The user starts the server
+    /// and adds the plugin with this address.
+    pub url: Option<&'static str>,
 }
 
 fn node_command(folder: &Path) -> Vec<String> {
     vec!["node".into(), folder.join("src").join("index.ts").display().to_string()]
 }
 
+fn node_server(folder: &Path) -> Vec<String> {
+    vec!["node".into(), folder.join("src").join("index.ts").display().to_string()]
+}
+
+fn python_server(folder: &Path) -> Vec<String> {
+    ["uv", "run", "--directory"].iter().map(|s| s.to_string()).chain([folder.display().to_string(), "main.py".to_string()]).collect()
+}
+
 fn python_command(folder: &Path) -> Vec<String> {
     ["uv", "run", "--directory"].iter().map(|s| s.to_string()).chain([folder.display().to_string(), "main.py".to_string()]).collect()
 }
 
-pub const EXAMPLES: [Example; 2] = [
+pub const EXAMPLES: [Example; 4] = [
     Example {
         language: "python",
         folder: "example-plugin-python",
@@ -36,6 +48,7 @@ pub const EXAMPLES: [Example; 2] = [
             (".gitignore", include_str!("../../../examples/plugins/python/.gitignore")),
         ],
         command: python_command,
+        url: None,
     },
     Example {
         language: "node",
@@ -47,6 +60,31 @@ pub const EXAMPLES: [Example; 2] = [
             (".gitignore", include_str!("../../../examples/plugins/node/.gitignore")),
         ],
         command: node_command,
+        url: None,
+    },
+    Example {
+        language: "python-websocket",
+        folder: "example-plugin-python-websocket",
+        files: &[
+            ("pyproject.toml", include_str!("../../../examples/plugins/python-websocket/pyproject.toml")),
+            ("uv.lock", include_str!("../../../examples/plugins/python-websocket/uv.lock")),
+            ("main.py", include_str!("../../../examples/plugins/python-websocket/main.py")),
+            (".gitignore", include_str!("../../../examples/plugins/python-websocket/.gitignore")),
+        ],
+        command: python_server,
+        url: Some("ws://127.0.0.1:8765"),
+    },
+    Example {
+        language: "node-websocket",
+        folder: "example-plugin-node-websocket",
+        files: &[
+            ("package.json", include_str!("../../../examples/plugins/node-websocket/package.json")),
+            ("tsconfig.json", include_str!("../../../examples/plugins/node-websocket/tsconfig.json")),
+            ("src/index.ts", include_str!("../../../examples/plugins/node-websocket/src/index.ts")),
+            (".gitignore", include_str!("../../../examples/plugins/node-websocket/.gitignore")),
+        ],
+        command: node_server,
+        url: Some("ws://127.0.0.1:8765"),
     },
 ];
 

@@ -7,12 +7,12 @@ use crate::plugin::transport::{StdioTransport, Transport};
 
 #[test]
 fn every_example_is_found_by_its_language() {
-    assert_eq!(languages(), ["python", "node"]);
+    assert_eq!(languages(), ["python", "node", "python-websocket", "node-websocket"]);
     for e in &EXAMPLES {
         assert_eq!(find(e.language).unwrap().folder, e.folder);
         assert!(e.files.iter().any(|(_, text)| text.contains("sx plugin add example")), "{} tells how to add it", e.language);
     }
-    assert!(find("bash").unwrap_err().contains("python, node"));
+    assert!(find("bash").unwrap_err().contains("python, node, python-websocket, node-websocket"));
 }
 
 #[test]
@@ -25,6 +25,27 @@ fn an_example_is_a_project_of_its_language() {
     for (name, text) in find("node").unwrap().files {
         assert!(!text.contains("require(") && !text.contains("module.exports"), "{name} has no CommonJS");
     }
+}
+
+#[test]
+fn a_server_example_has_a_url_and_a_command_that_starts_the_server() {
+    let folder = std::path::Path::new("project");
+    for language in ["python-websocket", "node-websocket"] {
+        let e = find(language).unwrap();
+        assert_eq!(e.url, Some("ws://127.0.0.1:8765"), "{language}");
+        assert!(crate::plugin::spec::check_url(e.url.unwrap()).is_ok(), "{language} is a URL that sx accepts");
+        assert!(e.files.iter().any(|(_, text)| text.contains("sx plugin add example --url")), "{language} tells how to add it");
+        assert!(e.files.iter().all(|(_, text)| !text.contains("require(") && !text.contains("module.exports")), "{language} has no CommonJS");
+        assert!(!(e.command)(folder).is_empty());
+    }
+    let (_, lock) = find("python-websocket").unwrap().files.iter().find(|(n, _)| *n == "uv.lock").unwrap();
+    assert!(lock.contains("websockets"), "the lock file has the dependency");
+    let (_, package) = find("node-websocket").unwrap().files.iter().find(|(n, _)| *n == "package.json").unwrap();
+    assert!(package.contains(r#""type": "module""#) && package.contains(r#""ws""#));
+    for e in EXAMPLES.iter().filter(|e| e.language.ends_with("websocket")) {
+        assert!(e.url.is_some());
+    }
+    assert!(find("python").unwrap().url.is_none() && find("node").unwrap().url.is_none());
 }
 
 #[test]
@@ -92,7 +113,7 @@ fn item(alias: &str) -> HostItem {
 
 #[test]
 fn the_examples_work() {
-    for e in &EXAMPLES {
+    for e in EXAMPLES.iter().filter(|e| e.url.is_none()) {
         if !usable(e) {
             continue;
         }
@@ -119,7 +140,7 @@ fn the_examples_work() {
 
 #[test]
 fn a_second_run_does_not_add_the_host_twice() {
-    for e in EXAMPLES.iter().filter(|e| usable(e)) {
+    for e in EXAMPLES.iter().filter(|e| e.url.is_none() && usable(e)) {
         let run = ask(e, &[Request::Hosts { hosts: vec![item("alpha"), item("example1")] }]);
         let Reply::Hosts { hosts: list, .. } = &run.replies[0] else { panic!() };
         assert_eq!(list.iter().filter(|h| h.alias == "example1").count(), 1, "{}", e.language);

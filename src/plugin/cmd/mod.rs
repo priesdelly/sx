@@ -19,7 +19,7 @@ use super::transport::Transport;
 use super::trust::{self, Approval};
 use super::{review_transport, transport_for};
 
-pub const USAGE: &str = "usage: sx plugin list | add <name> -- <command> [args] | remove <name> | enable <name> [--yes] | disable <name> | status [name] | refresh | move <name> <first|last|up|down> | init <bash|python|node>";
+pub const USAGE: &str = "usage: sx plugin list | add <name> -- <command> [args] | remove <name> | enable <name> [--yes] | disable <name> | status [name] | refresh | move <name> <first|last|up|down> | init <python|node|python-websocket|node-websocket>";
 
 pub fn add(cfg: &mut Config, name: &str, command: Vec<String>) -> Result<(), String> {
     check_name(name)?;
@@ -483,8 +483,15 @@ pub fn run(args: &[String]) -> ExitCode {
             match examples::init(language, &here) {
                 Ok(folder) => {
                     log::ok_out(format!("wrote {}", folder.display()));
-                    let command = examples::find(language).map_or_else(|_| Vec::new(), |e| (e.command)(&folder));
-                    println!("add it with: sx plugin add example -- {}", quote_all(&command));
+                    let Ok(example) = examples::find(language) else { return ExitCode::SUCCESS };
+                    let command = quote_all(&(example.command)(&folder));
+                    match example.url {
+                        Some(url) => {
+                            println!("install what it needs and start the server with: {command}");
+                            println!("then add it with: sx plugin add example --url {url}");
+                        }
+                        None => println!("add it with: sx plugin add example -- {command}"),
+                    }
                     ExitCode::SUCCESS
                 }
                 Err(e) => fail(e),

@@ -53,8 +53,8 @@ fn plugin_completes_its_subcommands_and_the_saved_names() {
     assert!(run("plugin refresh ").is_empty(), "refresh takes no name");
     assert_eq!(run("plugin remove i"), ["inventory"]);
     assert_eq!(run("plugin enable tools "), ["--yes"]);
-    assert_eq!(run("plugin init "), ["node", "python"]);
-    assert_eq!(run("plugin init py"), ["python"]);
+    assert_eq!(run("plugin init "), ["node", "node-websocket", "python", "python-websocket"]);
+    assert_eq!(run("plugin init py"), ["python", "python-websocket"]);
     assert!(run("plugin add ").is_empty());
     assert!(run("plugin list ").is_empty());
 }

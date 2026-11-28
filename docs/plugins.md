@@ -28,6 +28,7 @@ It grows with each thing a plugin can do.
 ## A first plugin
 
 Run `sx plugin init python` or `sx plugin init node`.
+For a plugin that is a server at a URL, run `sx plugin init python-websocket` or `sx plugin init node-websocket` (see [A plugin at a URL](#a-plugin-at-a-url)).
 sx writes a small project to a new folder in the current directory, and the same files are in `examples/plugins/` in the repository.
 The Python example is a [uv](https://docs.astral.sh/uv/) project.
 The Node example is a TypeScript project that uses ES modules.
@@ -442,7 +443,7 @@ The user manages plugins with `sx plugin`:
 | `sx plugin status [name]` | Starts the plugin and shows what it offers and which capabilities are approved. It shows the number of snippets, profiles and environments, the size of the snippets, and if they are the approved ones. It also shows the first lines of its stderr. |
 | `sx plugin refresh` | Runs the chain of the plugins and saves what they changed. It also asks the plugins for their snippets, profiles and environments and says if the content is not the approved content. |
 | `sx plugin move <name> <first, last, up or down>` | Changes the place of the plugin in the chain. |
-| `sx plugin init <python or node>` | Writes an example plugin to a new folder in the current directory, and says how to add it. It never replaces a file. |
+| `sx plugin init <python, node, python-websocket or node-websocket>` | Writes an example plugin to a new folder in the current directory, and says how to add it. It never replaces a file. |
 | `sx plugin list` | Shows the saved plugins and if they are on, or if their content changed at the last refresh. |
 | `sx plugin disable <name>` | Turns the plugin off and forgets what the user approved. |
 | `sx plugin remove <name>` | Deletes the saved plugin. |
@@ -684,6 +685,18 @@ The user adds it with `sx plugin add <name> --url <url>`.
   A plugin whose `url` is not the approved one is not used until the user runs `sx plugin enable` again.
 - `session.persistent` has no use at a URL, because the server already runs.
   The capabilities, the hooks, the limits and the times are the same as for a command.
+
+The examples `python-websocket` and `node-websocket` are small servers that offer the same host and snippet as the other examples.
+They listen on `127.0.0.1` and port 8765 (the variable `PORT` changes it).
+If the variable `PLUGIN_TOKEN` is set, the server refuses a connection that does not send it as a bearer token.
+Start the server, then add it:
+
+```sh
+sx plugin add example --url ws://127.0.0.1:8765
+sx plugin enable example
+```
+
+With a token, start the server with `PLUGIN_TOKEN` set, and add the plugin with `--token-env` and the name of a variable of sx that holds the same token.
 
 ## Versions and other transports
 
