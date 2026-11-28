@@ -368,9 +368,11 @@ impl App {
 
 
     /// Hosts used before but missing from ssh config/known_hosts still show up.
+    /// A host that a plugin removed does not: the plugin made the list.
     fn add_used_hosts(&mut self) {
         let known: Vec<String> = self.hosts.iter().map(|h| h.alias.clone()).collect();
-        for name in self.cfg.hosts.keys().filter(|k| !known.contains(k)).cloned().collect::<Vec<_>>() {
+        let removed = if crate::plugin::hosts::active(&self.cfg).is_empty() { Vec::new() } else { crate::plugin::hosts::load_delta(&self.dir).removed };
+        for name in self.cfg.hosts.keys().filter(|k| !known.contains(k) && !removed.contains(k)).cloned().collect::<Vec<_>>() {
             self.hosts.push(HostEntry {
                 alias: name,
                 hostname: None,

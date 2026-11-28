@@ -3189,6 +3189,20 @@ Host gamma
 }
 
 #[test]
+fn a_host_that_a_plugin_removed_does_not_come_back_as_a_used_host() {
+    let (_t, mut app) = app();
+    app.cfg.hosts.entry("old".to_string()).or_default();
+    app.cfg.hosts.entry("mine".to_string()).or_default();
+    let spec = crate::plugin::PluginSpec { enabled: true, caps: vec!["hosts".to_string()], ..Default::default() };
+    app.cfg.plugins.insert("inv".to_string(), spec);
+    let delta = crate::plugin::hosts::Delta { removed: vec!["old".to_string()], ..Default::default() };
+    crate::plugin::hosts::save_delta(&app.dir, &delta).unwrap();
+    app.set_hosts(Vec::new());
+    let aliases: Vec<&str> = app.hosts.iter().map(|h| h.alias.as_str()).collect();
+    assert_eq!(aliases, ["mine"], "only the host that no plugin removed is kept");
+}
+
+#[test]
 fn set_hosts_keeps_the_hosts_that_were_used_before() {
     let (_t, mut app) = app();
     app.cfg.hosts.entry("old".to_string()).or_default();
