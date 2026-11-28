@@ -25,6 +25,7 @@ fn an_example_is_a_project_of_its_language() {
     assert!(names("node").contains(&"package.json") && names("node").contains(&"src/index.ts"), "a TypeScript project");
     let (_, package) = find("node", None).unwrap().files.iter().find(|(n, _)| *n == "package.json").unwrap();
     assert!(package.contains(r#""type": "module""#), "ES modules, not CommonJS");
+    assert!(package.contains(r#""main": "src/index.ts""#), "the entry point is named");
     for (name, text) in find("node", None).unwrap().files {
         assert!(!text.contains("require(") && !text.contains("module.exports"), "{name} has no CommonJS");
     }
