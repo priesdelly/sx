@@ -1,6 +1,6 @@
 //! The example plugins. `sx plugin init <language>` writes one of them to the current directory.
 //!
-//! Each example is a small project in `examples/plugins/<language>/`. The files are part of the
+//! Each example is a small project in `examples/plugins/<language>/<transport>/`. The files are part of the
 //! program, so the guide and the tests use the same code that a user gets.
 
 use std::path::{Path, PathBuf};
@@ -9,6 +9,8 @@ use std::path::{Path, PathBuf};
 #[derive(Debug, Clone, Copy)]
 pub struct Example {
     pub language: &'static str,
+    /// `stdio` for a command, `websocket` for a server at a URL.
+    pub transport: &'static str,
     /// The folder that `init` creates.
     pub folder: &'static str,
     /// The files of the project: a path inside the folder, and the text.
@@ -40,66 +42,93 @@ fn python_command(folder: &Path) -> Vec<String> {
 pub const EXAMPLES: [Example; 4] = [
     Example {
         language: "python",
+        transport: "stdio",
         folder: "example-plugin-python",
         files: &[
-            ("pyproject.toml", include_str!("../../../examples/plugins/python/pyproject.toml")),
-            ("uv.lock", include_str!("../../../examples/plugins/python/uv.lock")),
-            ("main.py", include_str!("../../../examples/plugins/python/main.py")),
-            (".gitignore", include_str!("../../../examples/plugins/python/.gitignore")),
+            ("pyproject.toml", include_str!("../../../examples/plugins/python/stdio/pyproject.toml")),
+            ("uv.lock", include_str!("../../../examples/plugins/python/stdio/uv.lock")),
+            ("main.py", include_str!("../../../examples/plugins/python/stdio/main.py")),
+            (".gitignore", include_str!("../../../examples/plugins/python/stdio/.gitignore")),
         ],
         command: python_command,
         url: None,
     },
     Example {
         language: "node",
+        transport: "stdio",
         folder: "example-plugin-node",
         files: &[
-            ("package.json", include_str!("../../../examples/plugins/node/package.json")),
-            ("tsconfig.json", include_str!("../../../examples/plugins/node/tsconfig.json")),
-            ("src/index.ts", include_str!("../../../examples/plugins/node/src/index.ts")),
-            (".gitignore", include_str!("../../../examples/plugins/node/.gitignore")),
+            ("package.json", include_str!("../../../examples/plugins/node/stdio/package.json")),
+            ("tsconfig.json", include_str!("../../../examples/plugins/node/stdio/tsconfig.json")),
+            ("src/index.ts", include_str!("../../../examples/plugins/node/stdio/src/index.ts")),
+            (".gitignore", include_str!("../../../examples/plugins/node/stdio/.gitignore")),
         ],
         command: node_command,
         url: None,
     },
     Example {
-        language: "python-websocket",
+        language: "python",
+        transport: "websocket",
         folder: "example-plugin-python-websocket",
         files: &[
-            ("pyproject.toml", include_str!("../../../examples/plugins/python-websocket/pyproject.toml")),
-            ("uv.lock", include_str!("../../../examples/plugins/python-websocket/uv.lock")),
-            ("main.py", include_str!("../../../examples/plugins/python-websocket/main.py")),
-            (".gitignore", include_str!("../../../examples/plugins/python-websocket/.gitignore")),
+            ("pyproject.toml", include_str!("../../../examples/plugins/python/websocket/pyproject.toml")),
+            ("uv.lock", include_str!("../../../examples/plugins/python/websocket/uv.lock")),
+            ("main.py", include_str!("../../../examples/plugins/python/websocket/main.py")),
+            (".gitignore", include_str!("../../../examples/plugins/python/websocket/.gitignore")),
         ],
         command: python_server,
         url: Some("ws://127.0.0.1:8765"),
     },
     Example {
-        language: "node-websocket",
+        language: "node",
+        transport: "websocket",
         folder: "example-plugin-node-websocket",
         files: &[
-            ("package.json", include_str!("../../../examples/plugins/node-websocket/package.json")),
-            ("tsconfig.json", include_str!("../../../examples/plugins/node-websocket/tsconfig.json")),
-            ("src/index.ts", include_str!("../../../examples/plugins/node-websocket/src/index.ts")),
-            (".gitignore", include_str!("../../../examples/plugins/node-websocket/.gitignore")),
+            ("package.json", include_str!("../../../examples/plugins/node/websocket/package.json")),
+            ("tsconfig.json", include_str!("../../../examples/plugins/node/websocket/tsconfig.json")),
+            ("src/index.ts", include_str!("../../../examples/plugins/node/websocket/src/index.ts")),
+            (".gitignore", include_str!("../../../examples/plugins/node/websocket/.gitignore")),
         ],
         command: node_server,
         url: Some("ws://127.0.0.1:8765"),
     },
 ];
 
+/// The languages that have an example, each once.
 pub fn languages() -> Vec<&'static str> {
-    EXAMPLES.iter().map(|e| e.language).collect()
+    let mut all: Vec<&'static str> = Vec::new();
+    for e in &EXAMPLES {
+        if !all.contains(&e.language) {
+            all.push(e.language);
+        }
+    }
+    all
 }
 
-pub fn find(language: &str) -> Result<&'static Example, String> {
-    EXAMPLES.iter().find(|e| e.language == language).ok_or_else(|| format!("no example for {language}: choose {}", languages().join(", ")))
+/// The transports of the examples, each once.
+pub fn transports() -> Vec<&'static str> {
+    let mut all: Vec<&'static str> = EXAMPLES.iter().map(|e| e.transport).collect();
+    all.sort_unstable();
+    all.dedup();
+    all
+}
+
+/// The example for a language and a transport. Without a transport it is `stdio`.
+pub fn find(language: &str, transport: Option<&str>) -> Result<&'static Example, String> {
+    let transport = transport.unwrap_or("stdio");
+    EXAMPLES.iter().find(|e| e.language == language && e.transport == transport).ok_or_else(|| {
+        if languages().contains(&language) {
+            format!("no {transport} example for {language}: choose {}", transports().join(", "))
+        } else {
+            format!("no example for {language}: choose {}", languages().join(", "))
+        }
+    })
 }
 
 /// Writes the project of the example into a new folder in `dir`. A file that exists is never replaced.
 /// It returns the folder.
-pub fn init(language: &str, dir: &Path) -> Result<PathBuf, String> {
-    let example = find(language)?;
+pub fn init(language: &str, transport: Option<&str>, dir: &Path) -> Result<PathBuf, String> {
+    let example = find(language, transport)?;
     let folder = dir.join(example.folder);
     if let Some((name, _)) = example.files.iter().find(|(name, _)| folder.join(name).exists()) {
         return Err(format!("{} exists, remove it or go to another directory", folder.join(name).display()));

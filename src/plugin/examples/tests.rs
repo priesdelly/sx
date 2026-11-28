@@ -1,28 +1,31 @@
 use std::time::Duration;
 
-use super::{EXAMPLES, Example, find, init, languages};
+use super::{EXAMPLES, Example, find, init, languages, transports};
 use crate::plugin::hosts;
 use crate::plugin::proto::{HostItem, Reply, Request};
 use crate::plugin::transport::{StdioTransport, Transport};
 
 #[test]
 fn every_example_is_found_by_its_language() {
-    assert_eq!(languages(), ["python", "node", "python-websocket", "node-websocket"]);
+    assert_eq!(languages(), ["python", "node"]);
+    assert_eq!(transports(), ["stdio", "websocket"]);
     for e in &EXAMPLES {
-        assert_eq!(find(e.language).unwrap().folder, e.folder);
+        assert_eq!(find(e.language, Some(e.transport)).unwrap().folder, e.folder);
         assert!(e.files.iter().any(|(_, text)| text.contains("sx plugin add example")), "{} tells how to add it", e.language);
     }
-    assert!(find("bash").unwrap_err().contains("python, node, python-websocket, node-websocket"));
+    assert!(find("bash", None).unwrap_err().contains("python, node"));
+    assert!(find("node", Some("http")).unwrap_err().contains("stdio, websocket"));
+    assert_eq!(find("node", None).unwrap().transport, "stdio", "stdio is the default");
 }
 
 #[test]
 fn an_example_is_a_project_of_its_language() {
-    let names = |language: &str| find(language).unwrap().files.iter().map(|(n, _)| *n).collect::<Vec<_>>();
+    let names = |language: &str| find(language, None).unwrap().files.iter().map(|(n, _)| *n).collect::<Vec<_>>();
     assert!(names("python").contains(&"pyproject.toml") && names("python").contains(&"uv.lock"), "a uv project");
     assert!(names("node").contains(&"package.json") && names("node").contains(&"src/index.ts"), "a TypeScript project");
-    let (_, package) = find("node").unwrap().files.iter().find(|(n, _)| *n == "package.json").unwrap();
+    let (_, package) = find("node", None).unwrap().files.iter().find(|(n, _)| *n == "package.json").unwrap();
     assert!(package.contains(r#""type": "module""#), "ES modules, not CommonJS");
-    for (name, text) in find("node").unwrap().files {
+    for (name, text) in find("node", None).unwrap().files {
         assert!(!text.contains("require(") && !text.contains("module.exports"), "{name} has no CommonJS");
     }
 }
@@ -30,37 +33,37 @@ fn an_example_is_a_project_of_its_language() {
 #[test]
 fn a_server_example_has_a_url_and_a_command_that_starts_the_server() {
     let folder = std::path::Path::new("project");
-    for language in ["python-websocket", "node-websocket"] {
-        let e = find(language).unwrap();
+    for language in ["python", "node"] {
+        let e = find(language, Some("websocket")).unwrap();
         assert_eq!(e.url, Some("ws://127.0.0.1:8765"), "{language}");
         assert!(crate::plugin::spec::check_url(e.url.unwrap()).is_ok(), "{language} is a URL that sx accepts");
         assert!(e.files.iter().any(|(_, text)| text.contains("sx plugin add example --url")), "{language} tells how to add it");
         assert!(e.files.iter().all(|(_, text)| !text.contains("require(") && !text.contains("module.exports")), "{language} has no CommonJS");
         assert!(!(e.command)(folder).is_empty());
     }
-    let (_, lock) = find("python-websocket").unwrap().files.iter().find(|(n, _)| *n == "uv.lock").unwrap();
+    let (_, lock) = find("python", Some("websocket")).unwrap().files.iter().find(|(n, _)| *n == "uv.lock").unwrap();
     assert!(lock.contains("websockets"), "the lock file has the dependency");
-    let (_, package) = find("node-websocket").unwrap().files.iter().find(|(n, _)| *n == "package.json").unwrap();
+    let (_, package) = find("node", Some("websocket")).unwrap().files.iter().find(|(n, _)| *n == "package.json").unwrap();
     assert!(package.contains(r#""type": "module""#) && package.contains(r#""ws""#));
-    for e in EXAMPLES.iter().filter(|e| e.language.ends_with("websocket")) {
+    for e in EXAMPLES.iter().filter(|e| e.transport == "websocket") {
         assert!(e.url.is_some());
     }
-    assert!(find("python").unwrap().url.is_none() && find("node").unwrap().url.is_none());
+    assert!(find("python", None).unwrap().url.is_none() && find("node", None).unwrap().url.is_none());
 }
 
 #[test]
 fn init_writes_the_project_and_never_replaces_a_file() {
     let dir = tempfile::tempdir().unwrap();
-    let folder = init("node", dir.path()).unwrap();
+    let folder = init("node", None, dir.path()).unwrap();
     assert_eq!(folder, dir.path().join("example-plugin-node"));
-    for (name, text) in find("node").unwrap().files {
+    for (name, text) in find("node", None).unwrap().files {
         assert_eq!(&std::fs::read_to_string(folder.join(name)).unwrap(), text, "{name}");
     }
     let mine = folder.join("src").join("index.ts");
     std::fs::write(&mine, "mine").unwrap();
-    assert!(init("node", dir.path()).unwrap_err().contains("exists"));
+    assert!(init("node", None, dir.path()).unwrap_err().contains("exists"));
     assert_eq!(std::fs::read_to_string(&mine).unwrap(), "mine");
-    assert!(init("bash", dir.path()).is_err());
+    assert!(init("bash", None, dir.path()).is_err());
 }
 
 #[test]
@@ -69,17 +72,17 @@ fn init_writes_nothing_when_one_file_is_there() {
     let folder = dir.path().join("example-plugin-python");
     std::fs::create_dir_all(&folder).unwrap();
     std::fs::write(folder.join("main.py"), "mine").unwrap();
-    assert!(init("python", dir.path()).is_err());
+    assert!(init("python", None, dir.path()).is_err());
     assert!(!folder.join("pyproject.toml").exists(), "no half-written project");
 }
 
 #[test]
 fn the_command_starts_the_program_of_the_language() {
     let folder = std::path::Path::new("project");
-    let python = (find("python").unwrap().command)(folder);
+    let python = (find("python", None).unwrap().command)(folder);
     assert_eq!(&python[..3], ["uv", "run", "--directory"]);
     assert_eq!(python[4], "main.py");
-    let node = (find("node").unwrap().command)(folder);
+    let node = (find("node", None).unwrap().command)(folder);
     assert_eq!(node[0], "node");
     assert!(node[1].ends_with("index.ts"));
 }
@@ -101,7 +104,7 @@ fn usable(e: &Example) -> bool {
 
 fn ask(e: &Example, requests: &[Request]) -> crate::plugin::transport::Exchange {
     let dir = tempfile::tempdir().unwrap();
-    let folder = init(e.language, dir.path()).unwrap();
+    let folder = init(e.language, Some(e.transport), dir.path()).unwrap();
     let mut t = StdioTransport::new("example", (e.command)(&folder));
     // A first run of uv makes its environment, so it gets more time.
     t.exchange(requests, Duration::from_secs(60)).unwrap_or_else(|err| panic!("{}: {err} {}", e.language, t.stderr()))

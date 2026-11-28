@@ -510,15 +510,15 @@ sx plugin move <name> <first|last|up|down> # change the order in which the plugi
 sx plugin list                             # show the saved plugins and if they are on
 sx plugin disable <name>                   # turn it off and forget what you approved
 sx plugin remove <name>                    # delete it
-sx plugin init <python|node|python-websocket|node-websocket>  # write an example plugin to a new folder
+sx plugin init <python|node> [stdio|websocket]  # write an example plugin to a new folder
 ```
 
 `init` writes a small example project and says how to add it.
 The Python example is a uv project, and the Node example is a TypeScript project.
 Both add a host and a snippet.
-The two examples with `-websocket` in the name are servers.
-`init` says how to start the server and which URL to add.
-The examples are in `examples/plugins/`.
+The second word is the transport, and the default is `stdio`.
+With `websocket`, the example is a server, and `init` says how to start it and which URL to add.
+The examples are in `examples/plugins/<language>/<transport>/`.
 The Plugins page of the TUI does the same.
 A plugin is off until you turn it on.
 `enable` asks you first, and `--yes` skips the question.

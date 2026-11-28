@@ -19,7 +19,7 @@ use super::transport::Transport;
 use super::trust::{self, Approval};
 use super::{review_transport, transport_for};
 
-pub const USAGE: &str = "usage: sx plugin list | add <name> -- <command> [args] | remove <name> | enable <name> [--yes] | disable <name> | status [name] | refresh | move <name> <first|last|up|down> | init <python|node|python-websocket|node-websocket>";
+pub const USAGE: &str = "usage: sx plugin list | add <name> -- <command> [args] | remove <name> | enable <name> [--yes] | disable <name> | status [name] | refresh | move <name> <first|last|up|down> | init <python|node> [stdio|websocket]";
 
 pub fn add(cfg: &mut Config, name: &str, command: Vec<String>) -> Result<(), String> {
     check_name(name)?;
@@ -478,12 +478,13 @@ pub fn run(args: &[String]) -> ExitCode {
             }
             if bad { ExitCode::FAILURE } else { ExitCode::SUCCESS }
         }
-        ["init", language] => {
+        ["init", language] | ["init", language, _] => {
+            let transport = rest.get(2).copied();
             let Ok(here) = std::env::current_dir() else { return fail("cannot find the current directory") };
-            match examples::init(language, &here) {
+            match examples::init(language, transport, &here) {
                 Ok(folder) => {
                     log::ok_out(format!("wrote {}", folder.display()));
-                    let Ok(example) = examples::find(language) else { return ExitCode::SUCCESS };
+                    let Ok(example) = examples::find(language, transport) else { return ExitCode::SUCCESS };
                     let command = quote_all(&(example.command)(&folder));
                     match example.url {
                         Some(url) => {
@@ -497,7 +498,7 @@ pub fn run(args: &[String]) -> ExitCode {
                 Err(e) => fail(e),
             }
         }
-        ["init", ..] => fail(format!("usage: sx plugin init <{}>", examples::languages().join("|"))),
+        ["init", ..] => fail(format!("usage: sx plugin init <{}> [{}]", examples::languages().join("|"), examples::transports().join("|"))),
         _ => fail(USAGE),
     }
 }
