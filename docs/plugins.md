@@ -23,6 +23,7 @@ It grows with each thing a plugin can do.
 - [A plugin at a URL](#a-plugin-at-a-url)
 - [Versions and other transports](#versions-and-other-transports)
 - [Encodings](#encodings)
+- [The Node package](#the-node-package)
 - [Advice for authors](#advice-for-authors)
 
 ## A first plugin
@@ -32,6 +33,7 @@ There is one for Python and one for Node, each as a command (`stdio`) and as a s
 The Python example is a [uv](https://docs.astral.sh/uv/) project.
 The Node example is a TypeScript project that uses ES modules.
 Node 22.18 or later runs the TypeScript file as it is, so the plugin needs no build step.
+For Node, the package [`sx-plugin-sdk`](#the-node-package) has the types and the code that runs a plugin.
 Each example offers `hosts` and `snippets`.
 It sends back every host that sx sent, adds one host named `example1`, and gives one snippet.
 
@@ -711,6 +713,65 @@ A plugin that wants JSON does nothing.
 - In a WebSocket, a MessagePack message is one binary frame.
   A text frame after the plugin chose MessagePack is an error, and so is a binary frame when the encoding is JSON.
 - A plugin that stays running keeps the encoding for all the later requests.
+
+## The Node package
+
+`sx-plugin-sdk` is an npm package for plugins written in Node.js or TypeScript.
+Its source is in `sdk/node` in the repository.
+It has the types of every message, and the code that runs a plugin, so you write only the logic.
+
+The messages are JSON, and that needs nothing more.
+To send them as MessagePack (see [Encodings](#encodings)), set `encoding: "msgpack"` and install one more package.
+The SDK has no MessagePack code of its own.
+Both packages below are optional peer dependencies, so a plugin that uses JSON installs neither.
+
+- `@msgpack/msgpack`
+  - Pros: it is written in TypeScript, it has builds for ES modules and for CommonJS, and it supports MessagePack extensions and timestamps.
+  - Cons: it is bigger, about 900 KB on disk with both builds and the sources.
+- `notepack.io`
+  - Pros: it is small, about 90 KB on disk, and it describes itself as fast.
+    This guide did not measure that.
+  - Cons: it has a CommonJS build only. `import` still works, but a bundler or Node loads it as CommonJS.
+
+Both have no dependencies, include their types, and work the same with the SDK.
+The messages of sx need only maps, lists, text, numbers and booleans, so the extra features of `@msgpack/msgpack` are not needed.
+Pick one by size and by what your project already uses.
+The SDK uses `@msgpack/msgpack` first, and `notepack.io` when it is not installed.
+To choose one yourself, pass the module: `runStdio(plugin, { msgpack })`.
+`msgpackCodec` wraps either package, so the plugin code is the same, and it leaves out the fields that are `undefined`, as JSON does.
+If sx does not offer `msgpack`, the messages stay JSON.
+
+```ts
+import { definePlugin, runStdio } from "sx-plugin-sdk";
+
+const plugin = definePlugin({
+  name: "acme.inventory",
+  version: "1.0.0",
+  provides: ["hosts"],
+  async sync({ hosts, fresh }) {
+    return {
+      hosts: [...hosts, { alias: "cloud1", hostname: "10.1.2.3" }],
+    };
+  },
+});
+
+await runStdio(plugin);
+```
+
+- `definePlugin` checks the name and works out `caps`.
+  `provides` says what `sync` gives: `hosts`, `snippets`, `profiles` or `envs`.
+  A `beforeConnect` handler adds `hook.before_connect`, an `afterDisconnect` handler adds `hook.after_disconnect`, and `persistent: true` adds `session.persistent`.
+- A handler that returns nothing leaves everything as it was.
+  A `beforeConnect` that returns nothing allows the connection.
+  A handler that throws gives an `error` reply, and the plugin keeps running.
+  Throw a `PluginError` to choose the `code`.
+- `runStdio` reads stdin and writes stdout, with the framing of the encoding, and it returns when stdin closes.
+  It sends `console.log` to stderr, so a stray log line cannot break the messages.
+- `serveWebSocket(plugin, { port, host, token })` runs the plugin as a server.
+  It needs the package `ws`.
+  With a `token`, it refuses a connection that does not send it as a bearer token.
+- The field names are the ones on the wire, for example `ssh_args` and `exit_code`.
+- `dispatch(plugin, request)` answers one request without a process, so a test can call a handler.
 
 ## Advice for authors
 

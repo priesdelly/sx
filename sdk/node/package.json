@@ -1,0 +1,50 @@
+{
+  "name": "sx-plugin-sdk",
+  "version": "0.1.0",
+  "description": "Write a plugin for sx: the message types and the code that runs a plugin over stdio or a WebSocket",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/vittee/sx.git",
+    "directory": "sdk/node"
+  },
+  "keywords": ["sx", "ssh", "plugin"],
+  "type": "module",
+  "packageManager": "pnpm@11.9.0",
+  "engines": {
+    "node": ">=20"
+  },
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": ["dist", "README.md"],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "check": "tsc",
+    "test": "node --test \"test/*.test.ts\"",
+    "prepublishOnly": "pnpm run check && pnpm test && pnpm run build"
+  },
+  "peerDependencies": {
+    "@msgpack/msgpack": "^3.0.0",
+    "notepack.io": "^3.0.0",
+    "ws": "^8.0.0"
+  },
+  "peerDependenciesMeta": {
+    "@msgpack/msgpack": { "optional": true },
+    "notepack.io": { "optional": true },
+    "ws": { "optional": true }
+  },
+  "devDependencies": {
+    "@msgpack/msgpack": "^3.0.0",
+    "@types/node": "^22.18.0",
+    "@types/ws": "^8.5.0",
+    "notepack.io": "^3.0.1",
+    "typescript": "^5.9.0",
+    "ws": "^8.18.0"
+  }
+}
