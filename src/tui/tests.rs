@@ -2942,6 +2942,7 @@ fn an_empty_search_marks_nothing_and_fuzzy_positions_are_the_first_matches() {
     assert_eq!(hosts::fuzzy_positions("aa", "alpha"), Some(vec![0, 4]));
     assert_eq!(hosts::fuzzy_positions("zz", "alpha"), None);
     assert_eq!(hosts::fuzzy_positions("É", "café"), Some(vec![3]));
+    assert_eq!(hosts::fuzzy_positions("kafka", "kmax-k-kafka"), Some(vec![7, 8, 9, 10, 11]), "a whole run beats the first letters");
     let (_t, mut app) = app();
     let mut term = Terminal::new(TestBackend::new(110, 30)).unwrap();
     term.draw(|f| app.draw(f)).unwrap();
