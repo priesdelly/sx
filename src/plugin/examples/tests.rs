@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use super::{EXAMPLES, Example, find, init, languages, transports};
+use super::{EXAMPLES, Example, find, languages, transports};
 use crate::plugin::hosts;
 use crate::plugin::proto::{HostItem, Reply, Request};
 use crate::plugin::transport::{StdioTransport, Transport};
@@ -10,8 +10,9 @@ fn every_example_is_found_by_its_language() {
     assert_eq!(languages(), ["python", "node"]);
     assert_eq!(transports(), ["stdio", "websocket"]);
     for e in &EXAMPLES {
-        assert_eq!(find(e.language, Some(e.transport)).unwrap().folder, e.folder);
-        assert!(e.files.iter().any(|(_, text)| text.contains("sx plugin add example")), "{} tells how to add it", e.language);
+        assert_eq!(find(e.language, Some(e.transport)).unwrap().dir(), e.dir());
+        assert!(e.dir().join("README.md").exists(), "{} {} is a folder of the repository", e.language, e.transport);
+        assert!(e.files.iter().any(|(_, text)| text.contains("sx plugin add")), "{} tells how to add it", e.language);
     }
     assert!(find("bash", None).unwrap_err().contains("python, node"));
     assert!(find("node", Some("http")).unwrap_err().contains("stdio, websocket"));
@@ -53,31 +54,6 @@ fn a_server_example_has_a_url_and_a_command_that_starts_the_server() {
 }
 
 #[test]
-fn init_writes_the_project_and_never_replaces_a_file() {
-    let dir = tempfile::tempdir().unwrap();
-    let folder = init("node", None, dir.path()).unwrap();
-    assert_eq!(folder, dir.path().join("example-plugin-node"));
-    for (name, text) in find("node", None).unwrap().files {
-        assert_eq!(&std::fs::read_to_string(folder.join(name)).unwrap(), text, "{name}");
-    }
-    let mine = folder.join("src").join("index.ts");
-    std::fs::write(&mine, "mine").unwrap();
-    assert!(init("node", None, dir.path()).unwrap_err().contains("exists"));
-    assert_eq!(std::fs::read_to_string(&mine).unwrap(), "mine");
-    assert!(init("bash", None, dir.path()).is_err());
-}
-
-#[test]
-fn init_writes_nothing_when_one_file_is_there() {
-    let dir = tempfile::tempdir().unwrap();
-    let folder = dir.path().join("example-plugin-python");
-    std::fs::create_dir_all(&folder).unwrap();
-    std::fs::write(folder.join("main.py"), "mine").unwrap();
-    assert!(init("python", None, dir.path()).is_err());
-    assert!(!folder.join("pyproject.toml").exists(), "no half-written project");
-}
-
-#[test]
 fn the_command_starts_the_program_of_the_language() {
     let folder = std::path::Path::new("project");
     let python = (find("python", None).unwrap().command)(folder);
@@ -104,9 +80,7 @@ fn usable(e: &Example) -> bool {
 }
 
 fn ask(e: &Example, requests: &[Request]) -> crate::plugin::transport::Exchange {
-    let dir = tempfile::tempdir().unwrap();
-    let folder = init(e.language, Some(e.transport), dir.path()).unwrap();
-    let mut t = StdioTransport::new("example", (e.command)(&folder));
+    let mut t = StdioTransport::new("example.test", (e.command)(&e.dir()));
     // A first run of uv makes its environment, so it gets more time.
     t.exchange(requests, Duration::from_secs(60)).unwrap_or_else(|err| panic!("{}: {err} {}", e.language, t.stderr()))
 }
@@ -157,7 +131,6 @@ fn every_example_has_a_readme_that_says_how_to_add_it() {
         let (_, text) = e.files.iter().find(|(n, _)| *n == "README.md").unwrap_or_else(|| panic!("{} {} has a README", e.language, e.transport));
         let add = if e.url.is_some() { "sx plugin add example --url ws://127.0.0.1:8765" } else { "sx plugin add example -- " };
         assert!(text.contains(add) && text.contains("sx plugin enable example"), "{} {}", e.language, e.transport);
-        assert!(text.contains(&format!("sx plugin init {} ", e.language)) || text.contains(&format!("sx plugin init {}` ", e.language)), "{} {} names its init command", e.language, e.transport);
         assert_eq!(text.contains("--token-env"), e.url.is_some(), "only a server has a token");
     }
 }

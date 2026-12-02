@@ -510,7 +510,6 @@ sx plugin move <name> <first|last|up|down> # change the order in which the plugi
 sx plugin list                             # show the saved plugins and if they are on
 sx plugin disable <name>                   # turn it off and forget what you approved
 sx plugin remove <name>                    # delete it
-sx plugin init <python|node> [stdio|websocket]  # write an example plugin to a new folder
 ```
 
 `init` writes a small example project and says how to add it.

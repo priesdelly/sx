@@ -1,4 +1,4 @@
-//! The example plugins. `sx plugin init <language>` writes one of them to the current directory.
+//! The example plugins. The tests run them, so the guide and the tests use the same code that a user copies.
 //!
 //! Each example is a small project in `examples/plugins/<language>/<transport>/`. The files are part of the
 //! program, so the guide and the tests use the same code that a user gets.
@@ -11,8 +11,6 @@ pub struct Example {
     pub language: &'static str,
     /// `stdio` for a command, `websocket` for a server at a URL.
     pub transport: &'static str,
-    /// The folder that `init` creates.
-    pub folder: &'static str,
     /// The files of the project: a path inside the folder, and the text.
     pub files: &'static [(&'static str, &'static str)],
     /// The command that starts the plugin, given the folder of the project. For a plugin that is a
@@ -43,7 +41,6 @@ pub const EXAMPLES: [Example; 4] = [
     Example {
         language: "python",
         transport: "stdio",
-        folder: "example-plugin-python",
         files: &[
             ("pyproject.toml", include_str!("../../../examples/plugins/python/stdio/pyproject.toml")),
             ("uv.lock", include_str!("../../../examples/plugins/python/stdio/uv.lock")),
@@ -57,7 +54,6 @@ pub const EXAMPLES: [Example; 4] = [
     Example {
         language: "node",
         transport: "stdio",
-        folder: "example-plugin-node",
         files: &[
             ("package.json", include_str!("../../../examples/plugins/node/stdio/package.json")),
             ("tsconfig.json", include_str!("../../../examples/plugins/node/stdio/tsconfig.json")),
@@ -71,7 +67,6 @@ pub const EXAMPLES: [Example; 4] = [
     Example {
         language: "python",
         transport: "websocket",
-        folder: "example-plugin-python-websocket",
         files: &[
             ("pyproject.toml", include_str!("../../../examples/plugins/python/websocket/pyproject.toml")),
             ("uv.lock", include_str!("../../../examples/plugins/python/websocket/uv.lock")),
@@ -85,7 +80,6 @@ pub const EXAMPLES: [Example; 4] = [
     Example {
         language: "node",
         transport: "websocket",
-        folder: "example-plugin-node-websocket",
         files: &[
             ("package.json", include_str!("../../../examples/plugins/node/websocket/package.json")),
             ("tsconfig.json", include_str!("../../../examples/plugins/node/websocket/tsconfig.json")),
@@ -129,27 +123,11 @@ pub fn find(language: &str, transport: Option<&str>) -> Result<&'static Example,
     })
 }
 
-/// Writes the project of the example into a new folder in `dir`. A file that exists is never replaced.
-/// It returns the folder.
-pub fn init(language: &str, transport: Option<&str>, dir: &Path) -> Result<PathBuf, String> {
-    let example = find(language, transport)?;
-    let folder = dir.join(example.folder);
-    if let Some((name, _)) = example.files.iter().find(|(name, _)| folder.join(name).exists()) {
-        return Err(format!("{} exists, remove it or go to another directory", folder.join(name).display()));
+impl Example {
+    /// The folder of the example in the repository.
+    pub fn dir(&self) -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("examples").join("plugins").join(self.language).join(self.transport)
     }
-    for (name, text) in example.files {
-        let path = folder.join(name);
-        let write = || -> std::io::Result<()> {
-            if let Some(parent) = path.parent() {
-                std::fs::create_dir_all(parent)?;
-            }
-            let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(&path)?;
-            std::io::Write::write_all(&mut file, text.as_bytes())
-        };
-        write().map_err(|e| format!("cannot write {}: {e}", path.display()))?;
-    }
-    Ok(folder)
 }
 
-#[cfg(test)]
 mod tests;

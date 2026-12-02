@@ -10,9 +10,8 @@ use std::process::ExitCode;
 use crate::config::{self, Config};
 use crate::log;
 
-use super::examples;
-use super::hosts;
 use super::content::{self, Content};
+use super::hosts;
 use super::proto::KNOWN_CAPS;
 use super::spec::{PluginSpec, check_command, check_name};
 use super::transport::Transport;
@@ -478,27 +477,6 @@ pub fn run(args: &[String]) -> ExitCode {
             }
             if bad { ExitCode::FAILURE } else { ExitCode::SUCCESS }
         }
-        ["init", language] | ["init", language, _] => {
-            let transport = rest.get(2).copied();
-            let Ok(here) = std::env::current_dir() else { return fail("cannot find the current directory") };
-            match examples::init(language, transport, &here) {
-                Ok(folder) => {
-                    log::ok_out(format!("wrote {}", folder.display()));
-                    let Ok(example) = examples::find(language, transport) else { return ExitCode::SUCCESS };
-                    let command = quote_all(&(example.command)(&folder));
-                    match example.url {
-                        Some(url) => {
-                            println!("install what it needs and start the server with: {command}");
-                            println!("then add it with: sx plugin add example --url {url}");
-                        }
-                        None => println!("add it with: sx plugin add example -- {command}"),
-                    }
-                    ExitCode::SUCCESS
-                }
-                Err(e) => fail(e),
-            }
-        }
-        ["init", ..] => fail(format!("usage: sx plugin init <{}> [{}]", examples::languages().join("|"), examples::transports().join("|"))),
         _ => fail(USAGE),
     }
 }

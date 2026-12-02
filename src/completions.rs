@@ -141,10 +141,8 @@ pub fn candidates(words: &[String], hosts: &[String], cfg: &Config) -> Vec<Strin
     }
     if before.first().is_some_and(|w| w == "plugin") {
         return match (before.len(), before.get(1).map(String::as_str)) {
-            (1, _) => starting_with(["list", "add", "remove", "enable", "disable", "status", "refresh", "move", "init"].map(String::from), cur),
+            (1, _) => starting_with(["list", "add", "remove", "enable", "disable", "status", "refresh", "move"].map(String::from), cur),
             (2, Some("remove" | "enable" | "disable" | "status" | "move")) => starting_with(cfg.plugins.keys().cloned(), cur),
-            (2, Some("init")) => starting_with(crate::plugin::examples::languages().into_iter().map(String::from), cur),
-            (3, Some("init")) => starting_with(crate::plugin::examples::transports().into_iter().map(String::from), cur),
             (3, Some("move")) => starting_with(["first", "last", "up", "down"].map(String::from), cur),
             (3, Some("enable")) => starting_with(["--yes".to_string()], cur),
             _ => Vec::new(),
