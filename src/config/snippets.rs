@@ -441,7 +441,8 @@ fn terminal_block(title: bool, marks: bool) -> String {
 /// its first line to the right and break the alignment of the lines drawn under it (`╭─` over `╰─`),
 /// and the symbol is on the line you type on. Color codes right before the symbol stay with it. A
 /// space goes before the badge when the text before it ends in a letter, a digit or a closing bracket
-/// (`~/src [PROD] $`), not after a drawing character (`╰─[PROD] $`). A prompt with no symbol gets
+/// (`~/src [PROD] $`), not after a drawing character (`╰─[PROD] $`) and not at the start of a line
+/// (`\n`). A prompt with no symbol gets
 /// the badge at the front.
 pub(super) const BADGE_FUNCTION: &str = r#"__sx_badge() {
   case $PS1 in *"$__sx_env_badge"*) return;; esac
@@ -453,7 +454,7 @@ pub(super) const BADGE_FUNCTION: &str = r#"__sx_badge() {
   while :; do
     case $h in *'\]') t=${h%\\\[*}; [ "$t" = "$h" ] && break; h=$t;; *) break;; esac
   done
-  t=; [[ $h == *[[:alnum:]\]\)~/] ]] && t=' '
+  t=; [[ $h == *[[:alnum:]\]\)~/] && $h != *'\n' ]] && t=' '
   PS1=$h$t$__sx_env_badge${PS1:${#h}}
 }
 "#;

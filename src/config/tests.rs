@@ -1100,6 +1100,9 @@ fn the_badge_goes_right_before_the_prompt_symbol() {
     // color codes right before the symbol stay with it, and an arrow stays before the badge
     assert_eq!(run(r"╭─\u\n╰─\[\e[1m\]\$\[\e[0m\] "), r"╭─\u\n╰─[B]\[\e[1m\]\$\[\e[0m\] ");
     assert_eq!(run(r"╭─\u\n╰─❯ \[\e[1m\]\$ "), r"╭─\u\n╰─❯ [B]\[\e[1m\]\$ ");
+    // the symbol alone on its line: no space before the badge, with or without color codes
+    assert_eq!(run(r"\u\n\$ "), r"\u\n[B]\$ ");
+    assert_eq!(run(r"\u\n\[\e[1m\]\$\[\e[0m\] "), r"\u\n[B]\[\e[1m\]\$\[\e[0m\] ");
     // a real newline, and a plain $ or # at the end
     assert_eq!(run("╭─\\u\n╰─\\$ "), "╭─\\u\n╰─[B]\\$ ");
     assert_eq!(run(r"\u@\h $ "), r"\u@\h [B]$ ");
