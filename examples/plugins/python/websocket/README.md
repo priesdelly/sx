@@ -2,6 +2,8 @@
 
 A small plugin for sx that adds one host (`example1`) and one snippet (`example-hello`).
 The plugin is a WebSocket server. You start it, and sx connects to its URL.
+`main.py` has the logic of the plugin.
+`sx_plugin.py` has the message types and the code that runs the server, so copy both files.
 
 You need [uv](https://docs.astral.sh/uv/). It installs the one dependency, `websockets`, the first time.
 

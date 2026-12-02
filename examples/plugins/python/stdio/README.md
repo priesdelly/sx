@@ -2,6 +2,8 @@
 
 A small plugin for sx that adds one host (`example1`) and one snippet (`example-hello`).
 sx starts the plugin as a command and talks to it over stdin and stdout.
+`main.py` has the logic of the plugin.
+`sx_plugin.py` has the message types and the code that runs the plugin, so copy both files.
 
 You need [uv](https://docs.astral.sh/uv/). The plugin has no other dependency.
 
