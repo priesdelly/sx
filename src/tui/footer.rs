@@ -68,9 +68,9 @@ impl App {
 
         // (key, what it does): keys are highlighted, descriptions dimmed.
         let hints: &[(&str, &str)] = match (&self.mode, self.tab) {
-            (Mode::Confirm(Pending::Enable(_)), _) => &[("y", "allow"), ("Up/Down", "scroll"), ("n", "cancel")],
+            (Mode::Confirm(Pending::Enable(_)), _) => &[("y", "allow"), ("n", "cancel"), ("↑/↓", "scroll")],
             (Mode::Input(..), _) => &[("Enter", "create"), ("Esc", "cancel")],
-            (Mode::HostSnippets(_), _) => &[("Up/Down", "choose"), ("Space", "toggle"), ("Esc", "close")],
+            (Mode::HostSnippets(_), _) => &[("↑/↓", "choose"), ("Space", "toggle"), ("Esc", "close")],
             (Mode::HostForm(form), _) if form.is_naming() => &[("Enter", "add"), ("Esc", "cancel")],
             (Mode::HostForm(_), _) => &[
                 ("Tab", "next field"),
@@ -94,11 +94,9 @@ impl App {
                 ("Tab", "next"),
                 ("Esc", "quit"),
             ],
-            (_, Tab::Envs) if self.env_focus == envs::EnvFocus::Fields => {
-                &[("Up/Down", "field"), ("type", "edit"), ("Space", "toggle"), ("Esc", "done")]
-            }
+            (_, Tab::Envs) if self.env_focus == envs::EnvFocus::Fields => &[("↑/↓", "field"), ("type", "edit"), ("Space", "toggle"), ("Esc", "done")],
             (_, Tab::Envs) => &[
-                ("Up/Down", "choose"),
+                ("↑/↓", "choose"),
                 ("Enter", "edit"),
                 ("^N", "new"),
                 ("^Y", "copy"),
@@ -108,9 +106,9 @@ impl App {
                 ("Esc", "quit"),
             ],
             (_, Tab::Plugins) => &[
-                ("Up/Down", "choose"),
+                ("↑/↓", "choose"),
                 ("Space", "on/off"),
-                ("S-↑/↓", "order"),
+                ("Shift-↑/↓", "order"),
                 ("^N", "add"),
                 ("^D", "remove"),
                 ("^R", "refresh"),
@@ -118,31 +116,16 @@ impl App {
                 ("Esc", "quit"),
             ],
             (_, Tab::Snippets) if self.editor_focus => &[("Ctrl-S", "save"), ("Esc", "done")],
-            (_, Tab::Snippets) => &[
-                ("Up/Down", "choose"),
-                ("Enter", "edit"),
-                ("^N", "new"),
-                ("^Y", "copy"),
-                ("^D", "delete"),
-                ("Tab", "next"),
-                ("Esc", "quit"),
-            ],
+            (_, Tab::Snippets) => {
+                &[("↑/↓", "choose"), ("Enter", "edit"), ("^N", "new"), ("^Y", "copy"), ("^D", "delete"), ("Tab", "next"), ("Esc", "quit")]
+            }
             (_, Tab::Profiles) if self.prof_focus == ProfFocus::Prompt => {
-                &[("Up/Down", "preview"), ("Enter", "use"), ("Space", "in sx-theme"), ("^E", "edit theme"), ("→", "snippets"), ("←/Esc", "back")]
+                &[("↑/↓", "preview"), ("Enter", "use"), ("Space", "in sx-theme"), ("^E", "edit theme"), ("→", "snippets"), ("←/Esc", "back")]
             }
-            (_, Tab::Profiles) if self.prof_focus == ProfFocus::Snippets => {
-                &[("Arrows", "choose"), ("Space", "toggle"), ("←/Esc", "back")]
+            (_, Tab::Profiles) if self.prof_focus == ProfFocus::Snippets => &[("Arrows", "choose"), ("Space", "toggle"), ("←/Esc", "back")],
+            (_, Tab::Profiles) => {
+                &[("↑/↓", "choose"), ("→", "prompt"), ("^N", "new"), ("^Y", "copy"), ("^D", "delete"), ("^G", "default"), ("Tab", "next"), ("Esc", "quit")]
             }
-            (_, Tab::Profiles) => &[
-                ("Up/Down", "choose"),
-                ("→", "prompt"),
-                ("^N", "new"),
-                ("^Y", "copy"),
-                ("^D", "delete"),
-                ("^G", "default"),
-                ("Tab", "next"),
-                ("Esc", "quit"),
-            ],
         };
         let key_style = Style::new().add_modifier(Modifier::BOLD);
         let desc_style = Style::new().add_modifier(Modifier::DIM);

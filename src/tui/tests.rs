@@ -3332,6 +3332,7 @@ fn space_shows_the_review_and_y_turns_the_plugin_on() {
     key(&mut app, KeyCode::Char(' '));
     assert!(matches!(app.mode, Mode::Confirm(Pending::Enable(_))));
     let screen = render(&mut app);
+    assert!(squash(&screen).contains("y allow n cancel ↑/↓ scroll F2 select text"), "{screen}");
     assert!(screen.contains("Allow mock?") && screen.contains("mock/aliases") && screen.contains("content hash"), "{screen}");
     assert!(!app.cfg.plugins["mock"].enabled, "nothing is approved yet");
     key(&mut app, KeyCode::Down);
