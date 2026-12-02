@@ -124,6 +124,8 @@ It reads them from `~/.ssh/config` and `~/.ssh/known_hosts`, and the `source` co
 
 Type to filter the list, and press `Enter` to connect to the selected host.
 Type `user@web` to filter on `web` and connect as `user`.
+`Esc` first clears the host part and keeps `user@`.
+A second `Esc` clears the whole search.
 You can also type a host that is not in the list, and connect to it directly.
 
 ![The Hosts page](demo/screens/hosts.png)
@@ -341,7 +343,7 @@ These are the profile's own theme and the ones you tick with `Space` in the Prom
 `sx` sends no other theme, so each one you tick makes the payload bigger.
 A profile with no ticked theme offers only its own.
 
-`sx-theme -l` lists the names.
+`sx-theme -l` lists the names, and the preview shows them, in A-Z order.
 A theme you pick lasts until you exit.
 
 ### `clip`

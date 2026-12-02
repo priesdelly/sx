@@ -456,7 +456,10 @@ fn sx_theme_switches_between_the_built_in_and_your_own_themes() {
         assert!(rc.contains(&format!("'{name}') cat <<")), "{name}");
     }
     assert!(rc.contains("'mine.prompt') cat <<"), "{rc}");
-    assert!(rc.contains("complete -W '") && rc.contains("mine.prompt' sx-theme sxt"), "{rc}");
+    let list = rc.split("complete -W '").nth(1).and_then(|s| s.split("' sx-theme sxt").next()).expect("the completion list");
+    let words: Vec<&str> = list.split(' ').collect();
+    assert!(words.contains(&"mine.prompt"), "{list}");
+    assert!(words.windows(2).all(|w| w[0].to_lowercase() <= w[1].to_lowercase()), "A to Z: {list}");
     assert!(rc.contains("alias sxt=sx-theme\n"), "{rc}");
     cfg.set_prompt("default", None);
     assert!(build_rc(tmp.path(), &cfg, "default").contains("sx-theme() {"), "listed themes keep the switcher");

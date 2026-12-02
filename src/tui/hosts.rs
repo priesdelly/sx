@@ -438,7 +438,12 @@ impl App {
                 if self.filter_text().is_empty() {
                     self.quit = true;
                 } else {
-                    self.set_filter("");
+                    // `user@host` first drops the host and keeps `user@`.
+                    let keep = match self.filter_parts() {
+                        (Some(user), host) if !host.is_empty() => format!("{user}@"),
+                        _ => String::new(),
+                    };
+                    self.set_filter(&keep);
                     self.host_state.select(Some(0));
                 }
             }
