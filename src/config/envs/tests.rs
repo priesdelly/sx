@@ -223,6 +223,41 @@ fn a_guarded_command_is_skipped_in_real_bash_and_the_others_run() {
 }
 
 #[test]
+fn a_script_without_a_shebang_does_not_look_for_a_debugger() {
+    use std::io::Write;
+    if !crate::tests::testutil::bash_at_least(4, 1) {
+        return;
+    }
+    let _bash = crate::tests::testutil::bash_lock();
+    let dir = tempfile::tempdir().unwrap();
+    // bash runs a script with no `#!` line in a copy of itself, and a copy with extdebug on looks for bashdb
+    let long = dir.path().join("long.sh");
+    std::fs::write(&long, "echo hello\n").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&long, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let guard = guarded(&[FEATURE_GUARD], &["echo blocked*"]).shell_guard();
+    // the guarded command is skipped, and the script after it runs clean
+    let script = format!("__sx_guard_tty=/dev/null\n{guard}\necho blocked\n./long.sh\n");
+    let mut child = crate::tests::testutil::bash()
+        .current_dir(dir.path())
+        .arg("--norc")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(script.as_bytes()).unwrap();
+    let out = child.wait_with_output().unwrap();
+    let text = String::from_utf8_lossy(&out.stdout).replace('\r', "");
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(text, "hello\n", "{text} / {err}");
+    assert!(!err.contains("debugger"), "{err}");
+}
+
+#[test]
 fn the_guard_question_is_colored_so_it_stands_out() {
     use std::io::Write;
     if !crate::tests::testutil::bash_at_least(4, 1) {
