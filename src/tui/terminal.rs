@@ -42,8 +42,17 @@ pub fn run() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let hosts = config::home_dir().map(|h| ssh_config::load_hosts(&h)).unwrap_or_default();
-    let mut app = App::new(dir, cfg, hosts);
+    // The list shows at once, without the plugins. They answer in the background.
+    let hosts = crate::plugin::hosts::base_hosts(config::home_dir().as_deref(), &cfg);
+    let mut app = App::new(dir.clone(), cfg.clone(), hosts);
+    if cfg.plugins.values().any(|p| p.enabled) {
+        // The plugins answer when they can. The list from their last answer is already shown.
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(crate::plugin::hosts::refresh(config::home_dir().as_deref(), &cfg, &dir, false).1);
+        });
+        app.plugin_rx = Some(rx);
+    }
 
     let mut term = match enter(app.mouse) {
         Ok(t) => t,
@@ -68,6 +77,7 @@ pub fn run() -> ExitCode {
 pub(super) fn event_loop(term: &mut DefaultTerminal, app: &mut App) -> io::Result<()> {
     let mut mouse_applied = app.mouse;
     while !app.quit {
+        app.poll_plugins();
         term.draw(|f| app.draw(f))?;
         if event::poll(Duration::from_millis(250))? {
             app.on_event(event::read()?);
@@ -113,13 +123,17 @@ pub(super) fn connect(term: &mut DefaultTerminal, app: &mut App, args: Vec<Strin
         log::error("ssh failed (exit 255). Press Enter to return.");
         let _ = io::stdin().read_line(&mut String::new());
     }
+    if outcome == SshOutcome::Blocked {
+        log::info("Press Enter to return.");
+        let _ = io::stdin().read_line(&mut String::new());
+    }
     *term = enter(app.mouse)?;
     log::set_title(TUI_TITLE);
     term.clear()?;
     match outcome {
         SshOutcome::Interrupted => app.say(format!("connection to {host} aborted")),
         SshOutcome::Exited(0 | 255) => app.status = None,
-        SshOutcome::Exited(_) => {}
+        SshOutcome::Exited(_) | SshOutcome::Blocked => {}
     }
     Ok(())
 }

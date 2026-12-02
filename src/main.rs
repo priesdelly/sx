@@ -7,6 +7,7 @@ mod highlight;
 mod history;
 mod log;
 mod payload;
+mod plugin;
 mod prompt;
 mod ssh_config;
 mod tui;
@@ -37,6 +38,15 @@ Usage:
   sx init [--presets]                                         create the snippet presets and default profile,
                                                               --presets adds the presets that are missing, switched off, and updates the older ones
   sx --dry-run [ssh args] <host>                              print the ssh command instead of running it
+  sx plugin list                                              show the plugins and if they are on
+  sx plugin add [--yes] [--name <name>] -- <command> [args]   start a plugin, show what it offers and save it if you agree
+  sx plugin add [--yes] [--name <name>] --url <url> [--token <token>]  start a plugin that is a server at a URL, show what it offers and save it if you agree
+  sx plugin enable <name> [--yes]                             turn on a saved plugin that is off, after you read what it offers
+  sx plugin disable <name>                                    turn a plugin off and forget what you approved
+  sx plugin remove <name>                                     delete the saved plugin
+  sx plugin status [name]                                     start the plugin and show what it offers
+  sx plugin refresh                                           ask the plugins for the host list now
+  sx plugin move <name> <first|last|up|down>                  change the order in which the plugins run
   sx completions <bash|zsh|fish|powershell|nushell>           print the completion script
   sx completions --install [bash|zsh|fish|powershell|nushell] [--yes]
                                                               set the completion up for your shell (asks first)
@@ -56,12 +66,20 @@ fn version_line() -> String {
 }
 
 fn main() -> ExitCode {
+    let code = run_sx();
+    // A plugin that stays running is told to stop when sx ends.
+    plugin::transport::stop_all();
+    code
+}
+
+fn run_sx() -> ExitCode {
     let mut args: Vec<String> = env::args().skip(1).collect();
     let mut dry_run = false;
 
     match args.first().map(String::as_str) {
         None => return tui::run(),
         Some("init") => return init(&args[1..]),
+        Some("plugin") => return plugin::cmd::run(&args[1..]),
         Some("completions") => return completions::print(&args[1..]),
         Some("__complete") => return completions::run(&args[1..]),
         Some("--help") => {
@@ -95,6 +113,7 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     }
+    args = with_plugin_args(args);
     let ssh_args = prepare_args(args);
     if dry_run {
         println!("ssh {}", ssh_args.iter().map(|a| format!("{a:?}")).collect::<Vec<_>>().join(" "));
@@ -189,6 +208,48 @@ fn pick_options(cfg: &config::Config, host: &str, name: Option<&str>) -> Result<
     }
 }
 
+/// For a host that a plugin gave: the ssh arguments that name the real host, since ssh does not know
+/// the alias. They go after what the user typed, so the user's own options win.
+fn with_plugin_args(mut args: Vec<String>) -> Vec<String> {
+    let Some(at) = host_index(&args) else { return args };
+    let Some(dir) = config::config_dir() else { return args };
+    let Ok(cfg) = config::Config::load(&dir) else { return args };
+    if !cfg.plugins.values().any(|p| p.enabled) {
+        return args;
+    }
+    let host = args[at].as_str();
+    let alias = host.rsplit_once('@').map_or(host, |(_, h)| h);
+    let list = plugin::hosts::load_with_plugins(config::home_dir().as_deref(), &cfg, &dir);
+    if let Some(h) = list.into_iter().find(|h| h.alias == alias) {
+        args.splice(at..at, h.plugin_args);
+    }
+    args
+}
+
+/// Where the host is in an ssh argument list: the first word that is not an option or its value, or
+/// the word after `--`. A remote command after the host does not matter here.
+fn host_index(args: &[String]) -> Option<usize> {
+    let mut i = 0;
+    while i < args.len() {
+        if args[i] == "--" {
+            return (i + 1 < args.len()).then_some(i + 1);
+        }
+        match args[i].strip_prefix('-').filter(|c| !c.is_empty()) {
+            Some(cluster) => {
+                let chars: Vec<char> = cluster.chars().collect();
+                if let Some(j) = chars.iter().position(|&c| OPTS_WITH_VALUE.contains(c))
+                    && j + 1 >= chars.len()
+                {
+                    i += 1; // the value is the next word
+                }
+            }
+            None => return Some(i),
+        }
+        i += 1;
+    }
+    None
+}
+
 /// Adds the options after the arguments the user typed, so ssh, which keeps the first value of an
 /// option, prefers what was typed. They go before a `--`, after which ssh reads a command.
 fn with_options(mut args: Vec<String>, o: &config::ConnOptions) -> Vec<String> {
@@ -203,6 +264,8 @@ pub enum SshOutcome {
     Exited(i32),
     /// Killed by Ctrl-C (SIGINT, or Windows STATUS_CONTROL_C_EXIT).
     Interrupted,
+    /// A plugin refused the connection, so ssh did not start.
+    Blocked,
 }
 
 impl SshOutcome {
@@ -211,6 +274,7 @@ impl SshOutcome {
         match self {
             SshOutcome::Exited(c) => c,
             SshOutcome::Interrupted => 130,
+            SshOutcome::Blocked => 1,
         }
     }
 }
@@ -237,12 +301,33 @@ fn outcome_of(status: std::process::ExitStatus) -> SshOutcome {
 /// `host` is what the user typed; the history is keyed by [`host_key`] so it lines up with the
 /// host list.
 pub fn run_and_record(args: &[String], host: &str) -> SshOutcome {
+    let hooked = connect_hooks(host);
+    let mut args = args.to_vec();
+    if let Some(h) = &hooked {
+        for line in &h.before.warnings {
+            log::warn(format!("plugin {line}"));
+        }
+        if let plugin::hooks::Verdict::Block { plugin, reason } = &h.before.verdict {
+            log::error(format!("the plugin {plugin} refused the connection to {host}: {reason}"));
+            return SshOutcome::Blocked;
+        }
+        if let Some(at) = host_index(&args) {
+            args.splice(at..at, h.before.ssh_args.iter().cloned());
+        }
+    }
+    let args = args.as_slice();
     let started = std::time::Instant::now();
     let when = config::now_secs();
     if is_injected(args) {
         log::set_title(&format!("[sx] {host}"));
     }
     let outcome = run_ssh(args);
+    if let Some(h) = &hooked {
+        let ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+        for line in plugin::hooks::after(&h.cfg, &h.dir, &h.target, outcome.code(), ms) {
+            log::warn(format!("plugin {line}"));
+        }
+    }
     if let Some(dir) = config::config_dir() {
         let key = config::Config::load(&dir).map_or_else(|_| host.to_string(), |c| host_key(&c, host));
         let entry = history::Entry {
@@ -254,6 +339,28 @@ pub fn run_and_record(args: &[String], host: &str) -> SshOutcome {
         let _ = history::append(&dir, &entry);
     }
     outcome
+}
+
+/// What the connection hooks of the plugins decided, with what the later call needs.
+struct Hooked {
+    cfg: config::Config,
+    dir: std::path::PathBuf,
+    target: plugin::hooks::Target,
+    before: plugin::hooks::Before,
+}
+
+/// Asks the plugins that have a `before_connect` hook, when there are any. Nothing is read when no
+/// plugin is on, so a connection with no plugins is as fast as before.
+fn connect_hooks(host: &str) -> Option<Hooked> {
+    let dir = config::config_dir()?;
+    let cfg = config::Config::load(&dir).ok()?;
+    let any = |cap| !plugin::hooks::active(&cfg, cap).is_empty();
+    if !any(plugin::hooks::BEFORE_CAP) && !any(plugin::hooks::AFTER_CAP) {
+        return None;
+    }
+    let target = plugin::hooks::target_for(&cfg, &dir, config::home_dir().as_deref(), host);
+    let before = plugin::hooks::before(&cfg, &dir, &target);
+    Some(Hooked { cfg, dir, target, before })
 }
 
 /// A Ctrl-C that `sx` saw itself is an abort, whatever exit status ssh reports for it.

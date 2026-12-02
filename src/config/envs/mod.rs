@@ -289,7 +289,12 @@ impl Config {
     /// The environment a host is tagged with, when it is still defined.
     pub fn env_of(&self, host: &str) -> Option<(&str, &Env)> {
         let name = self.hosts.get(host)?.env.as_deref()?;
-        self.envs.get_key_value(name).map(|(n, e)| (n.as_str(), e))
+        self.envs.get_key_value(name).or_else(|| self.plugin_envs.get_key_value(name)).map(|(n, e)| (n.as_str(), e))
+    }
+
+    /// An environment of the user, or one that a plugin gives.
+    pub fn env(&self, name: &str) -> Option<&Env> {
+        self.envs.get(name).or_else(|| self.plugin_envs.get(name))
     }
 
     /// The label of the environment of `host` when that environment asks before connecting.
@@ -301,12 +306,12 @@ impl Config {
     /// The environment whose patterns match the host, for a suggestion. The first one in name order wins.
     pub fn suggest_env(&self, host: &str) -> Option<&str> {
         let host = host.rsplit_once('@').map_or(host, |(_, h)| h);
-        self.envs.iter().find(|(_, e)| e.matches(host)).map(|(n, _)| n.as_str())
+        self.envs.iter().chain(&self.plugin_envs).find(|(_, e)| e.matches(host)).map(|(n, _)| n.as_str())
     }
 
     /// The tag choices for a host: no environment first, then every environment.
     pub fn env_choices(&self) -> Vec<Option<String>> {
-        std::iter::once(None).chain(self.envs.keys().cloned().map(Some)).collect()
+        std::iter::once(None).chain(self.envs.keys().chain(self.plugin_envs.keys()).cloned().map(Some)).collect()
     }
 
     /// Tags a host with an environment, or removes the tag with `None`.
@@ -328,7 +333,7 @@ impl Config {
 
     /// Copies an environment under a new name. Hosts keep their tag on the original.
     pub fn duplicate_env(&mut self, from: &str, to: &str) -> Result<(), String> {
-        let source = self.envs.get(from).cloned().ok_or_else(|| format!("no environment {from}"))?;
+        let source = self.env(from).cloned().ok_or_else(|| format!("no environment {from}"))?;
         self.add_env(to, source)
     }
 
@@ -357,7 +362,7 @@ impl Config {
     /// Moves a host's tag to the next or previous choice.
     pub fn cycle_env(&mut self, host: &str, forward: bool) {
         let choices = self.env_choices();
-        let current = self.hosts.get(host).and_then(|h| h.env.clone()).filter(|e| self.envs.contains_key(e));
+        let current = self.hosts.get(host).and_then(|h| h.env.clone()).filter(|e| self.env(e).is_some());
         let pos = choices.iter().position(|c| *c == current).unwrap_or(0);
         let next = if forward { (pos + 1) % choices.len() } else { (pos + choices.len() - 1) % choices.len() };
         self.set_env(host, choices[next].as_deref());

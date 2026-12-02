@@ -11,6 +11,8 @@ fn host(alias: &str, hostname: &str) -> HostEntry {
         user: Some("me".into()),
         port: None,
         source: Source::Config,
+        plugin_args: Vec::new(),
+        info: Default::default(),
     }
 }
 
@@ -23,6 +25,7 @@ fn app_with(hosts: Vec<HostEntry>) -> (tempfile::TempDir, App) {
     let (cfg, _) = config::ensure_initialized(tmp.path()).unwrap();
     let mut app = App::new(tmp.path().to_path_buf(), cfg, hosts);
     app.ssh_dir = None;
+    app.home = None;
     (tmp, app)
 }
 
@@ -432,9 +435,11 @@ fn tab_key_cycles_tabs() {
     key(&mut app, KeyCode::Tab);
     assert_eq!(app.tab, Tab::Envs);
     key(&mut app, KeyCode::Tab);
+    assert_eq!(app.tab, Tab::Plugins);
+    key(&mut app, KeyCode::Tab);
     assert_eq!(app.tab, Tab::Hosts);
     key(&mut app, KeyCode::BackTab);
-    assert_eq!(app.tab, Tab::Envs);
+    assert_eq!(app.tab, Tab::Plugins);
 }
 
 #[test]
@@ -2702,7 +2707,7 @@ fn the_footer_shows_tab_on_every_page_and_esc_goes_back_one_pane_in_profiles() {
 #[test]
 fn likely_jump_hosts_come_first_in_the_picker() {
     let (_t, mut a) = app();
-    let entry = |alias: &str| HostEntry { alias: alias.into(), hostname: None, user: None, port: None, source: a.hosts[0].source.clone() };
+    let entry = |alias: &str| HostEntry { alias: alias.into(), hostname: None, user: None, port: None, source: a.hosts[0].source.clone(), plugin_args: Vec::new(), info: Default::default() };
     a.hosts = vec![entry("db1"), entry("app"), entry("edge-bastion"), entry("hub"), entry("web")];
     // `hub` is not named like a jump host, but another host already goes through it.
     a.cfg.hosts.entry("web".into()).or_default().options.insert("via".into(), config::ConnOptions { jump: "me@hub:22".into(), ..Default::default() });
@@ -3165,4 +3170,603 @@ fn copying_a_nerd_font_theme_with_ctrl_e_says_so_in_its_front_matter() {
     app.set_prompt_index(app.theme_names().iter().position(|n| n == "fino").unwrap() + 1);
     ctrl(&mut app, 'e');
     assert!(!config::read_snippet(&app.dir, "fino.prompt").unwrap().starts_with("---"));
+}
+
+fn plugin_host(alias: &str) -> HostEntry {
+    HostEntry {
+        alias: alias.into(),
+        hostname: Some("10.0.0.9".into()),
+        user: Some("deploy".into()),
+        port: Some("2222".into()),
+        source: Source::Plugin("inv".into()),
+        plugin_args: ["-o", "HostName=10.0.0.9", "-l", "deploy", "-p", "2222"].map(String::from).to_vec(),
+        info: Default::default(),
+    }
+}
+
+#[test]
+fn a_plugin_host_is_shown_with_the_plugin_as_its_source_and_connects_with_its_own_arguments() {
+    let (_t, mut app) = app_with(vec![host("alpha", "10.0.0.1"), plugin_host("web1")]);
+    let screen = render(&mut app);
+    assert!(screen.contains("web1") && screen.contains("inv"), "{screen}");
+    assert_eq!(app.connect_args(1, None), ["-o", "HostName=10.0.0.9", "-l", "deploy", "-p", "2222", "web1"]);
+    assert_eq!(app.connect_args(0, None), ["alpha"], "a host from ssh config is run as it is");
+}
+
+#[test]
+fn the_hosts_from_a_background_refresh_replace_the_list_and_keep_the_selection() {
+    let (_t, mut app) = app();
+    let home = tempfile::tempdir().unwrap();
+    std::fs::create_dir(home.path().join(".ssh")).unwrap();
+    std::fs::write(home.path().join(".ssh/config"), "Host alpha
+Host beta
+Host gamma
+").unwrap();
+    app.home = Some(home.path().to_path_buf());
+    key(&mut app, KeyCode::Down);
+    assert_eq!(app.hosts[app.selected_host().unwrap()].alias, "beta");
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.plugin_rx = Some(rx);
+    app.poll_plugins();
+    assert!(app.plugin_rx.is_some(), "nothing has come yet");
+    let refreshed =
+        crate::plugin::hosts::Refreshed { results: vec![("inv".to_string(), Err("the plugin did not answer in time".to_string()))], ..Default::default() };
+    tx.send(refreshed).unwrap();
+    app.poll_plugins();
+    assert!(app.plugin_rx.is_none());
+    assert_eq!(app.hosts[app.selected_host().unwrap()].alias, "beta", "the selected host stays selected");
+    let (shown, is_error) = app.shown_status().cloned().unwrap();
+    assert!(is_error && shown.contains("plugin inv") && shown.contains("in time"), "{shown}");
+}
+
+#[test]
+fn an_empty_host_list_does_not_say_where_it_looked() {
+    let (_t, mut app) = app_with(Vec::new());
+    let screen = squash(&render(&mut app));
+    assert!(screen.contains("No hosts to show. Type a host and press Enter."), "{screen}");
+    assert!(!screen.contains("known_hosts"), "a plugin can empty the list, so the message names no file");
+}
+
+#[test]
+fn a_plugin_host_has_a_mark_in_the_source_column() {
+    let mut from_plugin = host("web1", "10.0.0.9");
+    from_plugin.source = Source::Plugin("inventory".to_string());
+    let (_t, mut app) = app_with(vec![host("alpha", "10.0.0.1"), from_plugin]);
+    let screen = render(&mut app);
+    let line = |name: &str| screen.lines().find(|l| l.contains(name)).unwrap().to_string();
+    assert!(line("web1").contains("⊕ inventory"), "{}", line("web1"));
+    assert!(!line("alpha").contains('⊕'), "a file host has no mark");
+}
+
+fn with_plugin_snippet() -> (tempfile::TempDir, App) {
+    let (t, mut app) = app();
+    let item = crate::plugin::proto::SnippetItem { name: "deploy".into(), content: "echo from-the-plugin\n".into() };
+    crate::plugin::content::store(&app.dir, "inv", crate::plugin::content::Content { snippets: vec![item], ..Default::default() }).unwrap();
+    app.reload_snippets(Some("inv/deploy"));
+    app.switch_tab(Tab::Snippets);
+    (t, app)
+}
+
+#[test]
+fn a_plugin_snippet_is_shown_read_only_and_cannot_be_edited_or_deleted() {
+    let (_t, mut app) = with_plugin_snippet();
+    assert_eq!(app.editor_name.as_deref(), Some("inv/deploy"));
+    let screen = render(&mut app);
+    assert!(screen.contains("inv/deploy (read-only, from a plugin)") && screen.contains("echo from-the-plugin"), "{screen}");
+    key(&mut app, KeyCode::Enter);
+    assert!(!app.editor_focus, "Enter does not open it for editing");
+    assert!(app.shown_status().is_some_and(|(m, bad)| *bad && m.contains("read-only") && m.contains("inv")));
+    let ed = app.hits.editor;
+    click(&mut app, ed.x + 1, ed.y);
+    assert!(!app.editor_focus, "a click in the text does not either");
+    ctrl(&mut app, 'd');
+    assert!(matches!(app.mode, Mode::Normal), "no question to delete it");
+    assert!(app.shown_status().is_some_and(|(m, _)| m.contains("plugin")));
+    assert!(config::list_snippets(&app.dir).contains(&"inv/deploy".to_string()));
+}
+
+#[test]
+fn a_plugin_snippet_is_copied_to_a_name_of_the_user() {
+    let (_t, mut app) = with_plugin_snippet();
+    ctrl(&mut app, 'y');
+    assert!(matches!(&app.mode, Mode::Input(InputKind::DuplicateSnippet(f), b) if f == "inv/deploy" && b == "deploy-copy"));
+    key(&mut app, KeyCode::Enter);
+    assert_eq!(app.editor_name.as_deref(), Some("deploy-copy"));
+    assert_eq!(config::read_snippet(&app.dir, "deploy-copy").unwrap(), "echo from-the-plugin\n");
+    key(&mut app, KeyCode::Enter);
+    assert!(app.editor_focus, "the copy can be edited");
+    assert!(config::list_snippets(&app.dir).contains(&"inv/deploy".to_string()), "the original stays");
+}
+
+#[test]
+fn the_search_also_matches_the_tags_and_the_meta_values_of_a_host() {
+    let (_t, mut app) = app();
+    app.hosts[1].info.tags = vec!["Database".into(), "eu-west".into()];
+    app.hosts[2].info.meta.insert("owner".into(), "Payments Team".into());
+    assert_eq!(order(&app), ["alpha", "beta", "gamma"]);
+    typed(&mut app, "database");
+    assert_eq!(order(&app), ["beta"], "a tag, without regard to case");
+    for _ in 0.."database".len() {
+        key(&mut app, KeyCode::Backspace);
+    }
+    typed(&mut app, "payments");
+    assert_eq!(order(&app), ["gamma"], "the value of a meta entry");
+    for _ in 0.."payments".len() {
+        key(&mut app, KeyCode::Backspace);
+    }
+    typed(&mut app, "owner");
+    assert!(order(&app).is_empty(), "the key of a meta entry is not searched");
+}
+
+#[test]
+fn the_tags_and_meta_of_the_selected_host_show_in_one_line_and_add_no_column() {
+    let (_t, mut app) = app();
+    let plain = render(&mut app);
+    assert!(!plain.contains("eu-west"));
+    app.hosts[0].info.tags = vec!["web".into(), "eu-west".into()];
+    app.hosts[0].info.meta.insert("id".into(), "i-42".into());
+    app.hosts[1].info.tags = vec!["database".into()];
+    let first = render(&mut app);
+    assert!(first.contains("web, eu-west") && first.contains("id=i-42"), "{first}");
+    assert!(!first.contains("database"), "only the selected host");
+    key(&mut app, KeyCode::Down);
+    let second = render(&mut app);
+    assert!(second.contains("database") && !second.contains("eu-west"), "{second}");
+    key(&mut app, KeyCode::Down);
+    assert!(!render(&mut app).contains("database"), "a host with no tags shows an empty line");
+    let header = |s: &str| s.lines().find(|l| l.contains("source")).unwrap_or_default().to_string();
+    assert_eq!(header(&plain), header(&first), "the columns are the same");
+}
+
+/// The Plugins tab with a plugin called `mock` that is off. The mock plugin stands for every plugin.
+fn with_plugins() -> (tempfile::TempDir, App) {
+    let (t, mut app) = app();
+    app.plug_mock = Some("ok".into());
+    app.switch_tab(Tab::Plugins);
+    for name in ["mock", "other"] {
+        crate::plugin::cmd::add(&mut app.cfg, name, vec!["some-command".into(), "--flag".into()]).unwrap();
+    }
+    app.cfg.save(&app.dir).unwrap();
+    app.plug_state.select(Some(0));
+    (t, app)
+}
+
+#[test]
+fn the_plugin_list_has_a_header_and_a_transport_column() {
+    let (_t, mut app) = with_plugins();
+    app.cfg.plugins.get_mut("other").unwrap().command.clear();
+    app.cfg.plugins.get_mut("other").unwrap().url = Some("ws://127.0.0.1:8765".into());
+    let screen = squash(&render(&mut app));
+    assert!(screen.contains("# name state transport offers command or url"), "{screen}");
+    assert!(screen.contains("mock off stdio") && screen.contains("other off websocket"), "{screen}");
+    // A click on the first row still selects the first plugin.
+    let r = app.hits.plug_list;
+    click(&mut app, r.x + 2, r.y + 1);
+    assert_eq!(app.selected_plugin().as_deref(), Some("other"));
+    click(&mut app, r.x + 2, r.y);
+    assert_eq!(app.selected_plugin().as_deref(), Some("mock"));
+}
+
+#[test]
+fn the_plugins_tab_starts_empty_and_a_plugin_is_added_off() {
+    let (_t, mut app) = app();
+    app.switch_tab(Tab::Plugins);
+    let screen = render(&mut app);
+    assert!(screen.contains("No plugins yet"), "{screen}");
+    app.plug_mock = Some("namespaced".into());
+    ctrl(&mut app, 'n');
+    let screen = render(&mut app);
+    assert!(matches!(app.mode, Mode::PluginForm(_)) && screen.contains("Add plugin") && screen.contains("Command"), "{screen}");
+    key(&mut app, KeyCode::Enter);
+    assert!(matches!(app.mode, Mode::PluginForm(_)), "an empty command keeps the form open");
+    assert!(app.shown_status().is_some_and(|(_, bad)| *bad));
+    typed(&mut app, "some-command --flag");
+    key(&mut app, KeyCode::Enter);
+    assert!(matches!(app.mode, Mode::Confirm(Pending::Enable(_))), "sx starts the plugin and asks");
+    assert!(app.cfg.plugins.is_empty(), "nothing is saved before the answer");
+    let screen = render(&mut app);
+    assert!(screen.contains("Plugin test.mock"), "{screen}");
+    key(&mut app, KeyCode::Char('n'));
+    assert!(app.cfg.plugins.is_empty(), "no saves nothing");
+    ctrl(&mut app, 'n');
+    typed(&mut app, "some-command --flag");
+    key(&mut app, KeyCode::Enter);
+    key(&mut app, KeyCode::Char('y'));
+    let spec = &app.cfg.plugins["test.mock"];
+    assert_eq!(spec.command, ["some-command", "--flag"]);
+    assert!(spec.enabled && spec.approved_name == "test.mock");
+    assert!(config::Config::load(&app.dir).unwrap().plugins.contains_key("test.mock"), "it is saved");
+    ctrl(&mut app, 'n');
+    typed(&mut app, "again");
+    key(&mut app, KeyCode::Enter);
+    assert!(matches!(app.mode, Mode::PluginForm(_)));
+    assert!(app.shown_status().is_some_and(|(m, bad)| *bad && m.contains("exists")), "the name is taken");
+}
+
+#[test]
+fn a_plugin_that_has_no_namespace_is_refused_when_added() {
+    let (_t, mut app) = app();
+    app.plug_mock = Some("ok".into());
+    app.switch_tab(Tab::Plugins);
+    ctrl(&mut app, 'n');
+    typed(&mut app, "some-command");
+    key(&mut app, KeyCode::Enter);
+    assert!(matches!(app.mode, Mode::PluginForm(_)));
+    assert!(app.shown_status().is_some_and(|(m, bad)| *bad && m.contains("namespace.name")), "{:?}", app.shown_status());
+    assert!(app.cfg.plugins.is_empty());
+}
+
+#[test]
+fn the_review_has_colors() {
+    let text = "Plugin inv (inv 1.2)\nCommand: ssh box inv\n\nPermissions:\n  - read your host list\n\nEnvironments:\n  - inv/live  features: badge\n    Asks before these commands: rm -r*\n\nNot supported by this sx, ignored: teleport\n";
+    let lines = super::plugins::review_lines(text);
+    let color_of = |line: usize, word: &str| lines[line].spans.iter().find(|s| s.content.contains(word)).and_then(|s| s.style.fg.or(lines[line].style.fg));
+    assert_eq!(color_of(3, "Permissions:"), Some(Color::Yellow), "the name of a block");
+    assert_eq!(color_of(4, "-"), Some(Color::Green), "the bullet of a permission");
+    assert_eq!(color_of(7, "inv/live"), Some(Color::Cyan), "the name of an item");
+    assert_eq!(color_of(8, "rm -r*"), Some(Color::Red), "a command that it asks about");
+    assert_eq!(color_of(10, "teleport"), Some(Color::Red));
+    let plain: Vec<String> = lines.iter().map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect()).collect();
+    assert_eq!(
+        plain.join(
+            "
+"
+        ) + "
+",
+        text,
+        "the colors change no character"
+    );
+}
+
+#[test]
+fn space_shows_the_review_and_y_turns_the_plugin_on() {
+    let (_t, mut app) = with_plugins();
+    key(&mut app, KeyCode::Char(' '));
+    assert!(matches!(app.mode, Mode::Confirm(Pending::Enable(_))));
+    let screen = render(&mut app);
+    assert!(squash(&screen).contains("y allow n cancel ↑/↓ scroll F2 select text"), "{screen}");
+    assert!(
+        screen.contains("Allow plugin") && screen.contains("Plugin mock") && screen.contains("- mock/aliases") && !screen.contains("content hash"),
+        "{screen}"
+    );
+    assert!(!app.cfg.plugins["mock"].enabled, "nothing is approved yet");
+    key(&mut app, KeyCode::Down);
+    assert!(matches!(app.mode, Mode::Confirm(Pending::Enable(_))), "scrolling keeps the question");
+    key(&mut app, KeyCode::Char('y'));
+    let spec = &app.cfg.plugins["mock"];
+    assert!(spec.enabled && !spec.approved_hash.is_empty() && spec.caps.contains(&"snippets".to_string()));
+    assert!(app.plug_asking.is_none());
+    assert!(app.plug_cache.contains_key("mock"), "the approved content is kept");
+    assert!(app.snippets.contains(&"mock/aliases".to_string()), "its snippets are listed");
+    assert!(app.cfg.plugin_envs.contains_key("mock/prod") && app.cfg.plugin_profiles.contains_key("mock/ops"));
+    let screen = render(&mut app);
+    assert!(screen.contains("on ") && screen.contains("2 snippets, 1 profiles, 1 environments"), "{screen}");
+    assert!(screen.contains("mock/ops") && screen.contains("mock/prod"), "the names of what it gives: {screen}");
+    assert!(config::Config::load(&app.dir).unwrap().plugins["mock"].enabled, "it is saved");
+}
+
+#[test]
+fn any_other_key_cancels_the_review_and_the_plugin_stays_off() {
+    let (_t, mut app) = with_plugins();
+    key(&mut app, KeyCode::Char(' '));
+    key(&mut app, KeyCode::Char('n'));
+    assert!(matches!(app.mode, Mode::Normal) && app.plug_asking.is_none());
+    assert!(!app.cfg.plugins["mock"].enabled && !app.plug_cache.contains_key("mock"));
+    assert!(!render(&mut app).contains("Allow mock?"));
+}
+
+#[test]
+fn a_mouse_press_on_the_review_only_blinks_it() {
+    let (_t, mut app) = with_plugins();
+    key(&mut app, KeyCode::Char(' '));
+    click(&mut app, 5, 5);
+    assert!(matches!(app.mode, Mode::Confirm(Pending::Enable(_))) && app.flash.is_some());
+}
+
+#[test]
+fn space_on_a_plugin_that_is_on_turns_it_off_and_forgets_what_it_gave() {
+    let (_t, mut app) = with_plugins();
+    key(&mut app, KeyCode::Char(' '));
+    key(&mut app, KeyCode::Char('y'));
+    assert!(app.snippets.contains(&"mock/aliases".to_string()));
+    key(&mut app, KeyCode::Char(' '));
+    let spec = &app.cfg.plugins["mock"];
+    assert!(!spec.enabled && spec.caps.is_empty() && spec.approved_hash.is_empty());
+    assert!(!app.snippets.contains(&"mock/aliases".to_string()));
+    assert!(app.cfg.plugin_envs.is_empty() && app.plug_cache.is_empty());
+}
+
+#[test]
+fn a_plugin_whose_content_changed_is_marked_and_space_asks_again() {
+    let (_t, mut app) = with_plugins();
+    key(&mut app, KeyCode::Char(' '));
+    key(&mut app, KeyCode::Char('y'));
+    app.plug_cache.get_mut("mock").unwrap().changed = true;
+    let screen = render(&mut app);
+    assert!(screen.contains("changed") && screen.contains("other content than you approved"), "{screen}");
+    key(&mut app, KeyCode::Char(' '));
+    assert!(matches!(app.mode, Mode::Confirm(Pending::Enable(_))), "it asks again and does not turn it off");
+    assert!(app.cfg.plugins["mock"].enabled);
+}
+
+#[test]
+fn a_plugin_that_fails_the_review_stays_off_with_the_reason() {
+    let (_t, mut app) = with_plugins();
+    app.plug_mock = Some("crash".into());
+    key(&mut app, KeyCode::Char(' '));
+    assert!(matches!(app.mode, Mode::Normal));
+    assert!(app.shown_status().is_some_and(|(m, bad)| *bad && m.starts_with("mock: ")), "{:?}", app.shown_status());
+    assert!(!app.cfg.plugins["mock"].enabled);
+}
+
+#[test]
+fn shift_up_and_down_change_the_order_the_plugins_run_in() {
+    let (_t, mut app) = with_plugins();
+    assert_eq!(app.plugin_names(), ["mock", "other"]);
+    shift(&mut app, KeyCode::Down);
+    assert_eq!(app.plugin_names(), ["other", "mock"]);
+    assert_eq!(app.selected_plugin().as_deref(), Some("mock"), "the selection follows the plugin");
+    assert_eq!(config::Config::load(&app.dir).unwrap().plugin_order, ["other", "mock"]);
+    shift(&mut app, KeyCode::Down);
+    assert_eq!(app.plugin_names(), ["other", "mock"], "the last one stays last");
+    shift(&mut app, KeyCode::Up);
+    assert_eq!(app.plugin_names(), ["mock", "other"]);
+}
+
+#[test]
+fn ctrl_d_removes_a_plugin_after_a_question() {
+    let (_t, mut app) = with_plugins();
+    ctrl(&mut app, 'd');
+    assert!(matches!(app.mode, Mode::Confirm(Pending::Plugin(_))));
+    key(&mut app, KeyCode::Char('n'));
+    assert!(app.cfg.plugins.contains_key("mock"));
+    ctrl(&mut app, 'd');
+    key(&mut app, KeyCode::Char('y'));
+    assert_eq!(app.plugin_names(), ["other"]);
+    assert!(!config::Config::load(&app.dir).unwrap().plugins.contains_key("mock"));
+}
+
+#[test]
+fn clicking_a_plugin_selects_it_and_a_double_click_asks_to_turn_it_on() {
+    let (_t, mut app) = with_plugins();
+    render(&mut app);
+    let r = app.hits.plug_list;
+    click(&mut app, r.x + 3, r.y + 1);
+    assert_eq!(app.selected_plugin().as_deref(), Some("other"));
+    click(&mut app, r.x + 3, r.y);
+    assert_eq!(app.selected_plugin().as_deref(), Some("mock"));
+    click(&mut app, r.x + 3, r.y);
+    assert!(matches!(app.mode, Mode::Confirm(Pending::Enable(_))));
+}
+
+#[test]
+fn the_detail_of_a_plugin_has_each_row_once_and_says_what_it_did_to_the_hosts() {
+    let (_t, mut app) = with_plugins();
+    app.cfg.plugins.get_mut("mock").unwrap().enabled = true;
+    app.cfg.plugins.get_mut("mock").unwrap().caps = vec!["hosts".to_string(), "snippets".to_string()];
+    app.plug_notes.insert("mock".to_string(), "1 snippets, 0 profiles, 0 environments".to_string());
+    app.plug_hosts_note.insert("mock".to_string(), crate::plugin::hosts::Info { hosts: 1, received: 28, added: 1, removed: 28, dropped: 0 }.text());
+    let screen = render(&mut app);
+    let count = |word: &str| screen.lines().filter(|l| l.contains(&format!("│ {word} "))).count();
+    assert_eq!((count("approved"), count("content"), count("hosts")), (1, 1, 1), "{screen}");
+    assert!(squash(&screen).contains("got 28 hosts and gave back 1: 1 added, 28 removed"), "{screen}");
+}
+
+#[test]
+fn what_the_background_refresh_found_shows_for_each_plugin() {
+    let (_t, mut app) = with_plugins();
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.plugin_rx = Some(rx);
+    let found = crate::plugin::content::Found { count: 3, profiles: 1, envs: 0, bytes: 10, changed: false };
+    let content = vec![("mock".to_string(), Ok(found)), ("other".to_string(), Err("down".to_string()))];
+    tx.send(crate::plugin::hosts::Refreshed { content, ..Default::default() }).unwrap();
+    app.poll_plugins();
+    assert!(app.plugin_rx.is_none());
+    assert!(render(&mut app).contains("3 snippets, 1 profiles, 0 environments"));
+    app.plug_state.select(Some(1));
+    assert!(render(&mut app).contains("fails: down"));
+}
+
+#[test]
+fn the_plugins_tab_fits_the_tab_bar_and_a_click_on_it_opens_it() {
+    let (_t, mut app) = app();
+    let screen = render(&mut app);
+    assert!(screen.contains("Plugins"), "{screen}");
+    let r = *app.hits.tabs.last().unwrap();
+    click(&mut app, r.x + 1, r.y);
+    assert_eq!(app.tab, Tab::Plugins);
+}
+
+/// An app that has a profile and an environment from the plugin `inv`.
+fn with_plugin_profile_and_env() -> (tempfile::TempDir, App) {
+    let (t, mut app) = app();
+    let content: crate::plugin::content::Content = serde_json::from_value(serde_json::json!({
+        "profiles": [{"name": "ops", "snippets": ["aliases"], "prompt": "fino", "themes": [], "title": true}],
+        "envs": [{"name": "live", "label": "LIVE", "color": "red", "patterns": ["web*"], "features": ["badge", "confirm"], "guard": ["rm -r*"]}],
+    }))
+    .unwrap();
+    crate::plugin::content::store(&app.dir, "inv", content).unwrap();
+    app.cfg.plugin_profiles = crate::plugin::content::profiles(&app.dir);
+    app.cfg.plugin_envs = crate::plugin::content::envs(&app.dir);
+    (t, app)
+}
+
+#[test]
+fn an_item_from_a_plugin_has_the_plugin_mark_on_every_page() {
+    let (_t, mut app) = app();
+    let content: crate::plugin::content::Content = serde_json::from_value(serde_json::json!({
+        "snippets": [{"name": "deploy", "content": "echo hi
+    "}],
+        "profiles": [{"name": "ops", "snippets": ["aliases"], "prompt": "fino", "themes": [], "title": true}],
+        "envs": [{"name": "live", "label": "LIVE", "color": "red", "patterns": ["web*"], "features": ["badge"], "guard": []}],
+    }))
+    .unwrap();
+    crate::plugin::content::store(&app.dir, "inv", content).unwrap();
+    app.cfg.plugin_profiles = crate::plugin::content::profiles(&app.dir);
+    app.cfg.plugin_envs = crate::plugin::content::envs(&app.dir);
+    app.reload_snippets(None);
+    for (tab, own, plugin) in [(Tab::Snippets, "aliases", "inv/deploy"), (Tab::Profiles, "default", "inv/ops"), (Tab::Envs, "prod", "inv/live")] {
+        app.switch_tab(tab);
+        let screen = render(&mut app);
+        assert!(screen.contains(&format!("⊕ {plugin}")), "{tab:?}: {screen}");
+        assert!(!screen.contains(&format!("⊕ {own}")) && !screen.contains(&format!("⊕ {plugin}x")), "{tab:?}: an item of the user has no mark");
+    }
+}
+
+#[test]
+fn a_profile_from_a_plugin_is_listed_read_only_and_cannot_be_changed() {
+    let (_t, mut app) = with_plugin_profile_and_env();
+    app.switch_tab(Tab::Profiles);
+    let own = app.cfg.profiles.len();
+    assert_eq!(app.profile_names().len(), own + 1);
+    app.prof_state.select(Some(own));
+    let screen = render(&mut app);
+    assert!(screen.contains("inv/ops") && screen.contains("read-only, ^Y copies"), "{screen}");
+    let before = app.cfg.clone();
+    ctrl(&mut app, 'd');
+    assert!(matches!(app.mode, Mode::Normal), "no question to delete it");
+    assert!(app.shown_status().is_some_and(|(m, bad)| *bad && m.contains("read-only") && m.contains("inv")));
+    app.prof_focus = ProfFocus::Snippets;
+    key(&mut app, KeyCode::Char(' '));
+    app.prof_focus = ProfFocus::Prompt;
+    key(&mut app, KeyCode::Down);
+    key(&mut app, KeyCode::Enter);
+    key(&mut app, KeyCode::Char(' '));
+    app.toggle_terminal(false);
+    assert_eq!(app.cfg.profiles, before.profiles, "nothing of the user changed");
+    assert_eq!(app.cfg.plugin_profiles, before.plugin_profiles);
+    assert!(app.cfg.profile("inv/ops").is_some_and(|p| p.prompt.as_deref() == Some("fino")), "and it still reads right");
+}
+
+#[test]
+fn a_profile_from_a_plugin_can_be_copied_and_the_copy_is_the_users_own() {
+    let (_t, mut app) = with_plugin_profile_and_env();
+    app.switch_tab(Tab::Profiles);
+    let own = app.cfg.profiles.len();
+    app.prof_state.select(Some(own));
+    ctrl(&mut app, 'y');
+    assert!(matches!(&app.mode, Mode::Input(InputKind::DuplicateProfile(from), name) if from == "inv/ops" && name == "ops-copy"), "{:?}", app.mode);
+    key(&mut app, KeyCode::Enter);
+    let copy = &app.cfg.profiles["ops-copy"];
+    assert_eq!((copy.prompt.as_deref(), copy.snippets.as_slice()), (Some("fino"), ["inv/aliases".to_string()].as_slice()));
+    assert_eq!(app.selected_profile().as_deref(), Some("ops-copy"));
+    app.toggle_terminal(false);
+    assert!(!app.cfg.profiles["ops-copy"].title, "the copy can be changed");
+    assert!(app.cfg.plugin_profiles["inv/ops"].title, "the original cannot");
+}
+
+#[test]
+fn an_environment_from_a_plugin_is_listed_read_only_and_cannot_be_changed() {
+    let (_t, mut app) = with_plugin_profile_and_env();
+    app.switch_tab(Tab::Envs);
+    let own = app.cfg.envs.len();
+    assert_eq!(app.env_names().len(), own + 1);
+    app.env_state.select(Some(own));
+    let screen = render(&mut app);
+    assert!(screen.contains("inv/live") && screen.contains("LIVE") && screen.contains("read-only, ^Y copies") && screen.contains("rm -r*"), "{screen}");
+    let before = app.cfg.clone();
+    key(&mut app, KeyCode::Enter);
+    assert_eq!(app.env_focus, envs::EnvFocus::List, "the fields are not opened");
+    assert!(app.shown_status().is_some_and(|(m, bad)| *bad && m.contains("read-only")));
+    for c in ['d', 'r'] {
+        ctrl(&mut app, c);
+        assert!(matches!(app.mode, Mode::Normal), "ctrl-{c} opens nothing");
+    }
+    assert_eq!(app.cfg.envs, before.envs);
+    assert_eq!(app.cfg.plugin_envs, before.plugin_envs);
+}
+
+#[test]
+fn an_environment_from_a_plugin_can_be_copied_and_the_copy_is_the_users_own() {
+    let (_t, mut app) = with_plugin_profile_and_env();
+    app.switch_tab(Tab::Envs);
+    let own = app.cfg.envs.len();
+    app.env_state.select(Some(own));
+    ctrl(&mut app, 'y');
+    assert!(matches!(&app.mode, Mode::Input(InputKind::DuplicateEnv(from), name) if from == "inv/live" && name == "live-copy"), "{:?}", app.mode);
+    key(&mut app, KeyCode::Enter);
+    let copy = &app.cfg.envs["live-copy"];
+    assert_eq!((copy.label.as_str(), copy.guard.as_slice()), ("LIVE", ["rm -r*".to_string()].as_slice()));
+    assert_eq!(app.selected_env().as_deref(), Some("live-copy"));
+    key(&mut app, KeyCode::Enter);
+    assert_eq!(app.env_focus, envs::EnvFocus::Fields, "the copy can be edited");
+}
+
+#[test]
+fn a_plugin_at_a_url_is_added_off_and_shown_with_its_url() {
+    let (_t, mut app) = app();
+    app.switch_tab(Tab::Plugins);
+    crate::plugin::cmd::add_url(&mut app.cfg, "remote", "wss://plugins.example.com/sx").unwrap();
+    let spec = &app.cfg.plugins["remote"];
+    assert_eq!(spec.url.as_deref(), Some("wss://plugins.example.com/sx"));
+    assert!(spec.command.is_empty() && !spec.enabled);
+    let screen = render(&mut app);
+    assert!(screen.contains("remote") && screen.contains("wss://plugins.example.com/sx") && screen.contains("url"), "{screen}");
+    ctrl(&mut app, 'n');
+    key(&mut app, KeyCode::Right); // Tab to the first field first: the choice is the first row
+    key(&mut app, KeyCode::BackTab);
+    key(&mut app, KeyCode::Right);
+    key(&mut app, KeyCode::Tab);
+    typed(&mut app, "ws://plugins.example.com");
+    key(&mut app, KeyCode::Enter);
+    assert!(app.shown_status().is_some_and(|(m, bad)| *bad && m.contains("this machine")), "a ws URL to another machine is refused");
+    assert!(matches!(app.mode, Mode::PluginForm(_)) && app.cfg.plugins.len() == 1);
+}
+
+#[test]
+fn the_add_plugin_form_puts_the_cursor_after_the_text_and_shows_the_token_for_a_url_only() {
+    let (_t, mut app) = app();
+    app.switch_tab(Tab::Plugins);
+    ctrl(&mut app, 'n');
+    typed(&mut app, "abc");
+    let mut term = Terminal::new(TestBackend::new(110, 30)).unwrap();
+    term.draw(|f| app.draw(f)).unwrap();
+    let cursor = term.get_cursor_position().unwrap();
+    let buf = term.backend().buffer().clone();
+    let row: String = (0..buf.area.width).map(|x| buf[(x, cursor.y)].symbol().to_string()).collect();
+    let text_at = row.find("abc").map(|b| row[..b].chars().count()).unwrap() as u16;
+    assert_eq!(cursor.x, text_at + 3, "the cursor is right after the text: {row}");
+    let screen = render(&mut app);
+    assert!(!screen.contains("Token") && !screen.contains("starts the plugin"), "{screen}");
+    key(&mut app, KeyCode::BackTab);
+    key(&mut app, KeyCode::Right);
+    let screen = render(&mut app);
+    assert!(screen.contains("Token"), "{screen}");
+    key(&mut app, KeyCode::Tab);
+    key(&mut app, KeyCode::Tab);
+    typed(&mut app, "hunter2");
+    let screen = render(&mut app);
+    assert!(!screen.contains("hunter2") && screen.contains("•••••••"), "the token is hidden: {screen}");
+}
+
+#[test]
+fn a_click_on_the_transport_row_changes_it_only_on_a_choice() {
+    let (_t, mut app) = app();
+    app.switch_tab(Tab::Plugins);
+    ctrl(&mut app, 'n');
+    render(&mut app);
+    let r = app.hits.plug_form_fields;
+    let text_x = r.x + 17;
+    click(&mut app, text_x + 12, r.y);
+    assert!(matches!(&app.mode, Mode::PluginForm(f) if f.is_websocket()));
+    click(&mut app, r.x + 3, r.y);
+    assert!(matches!(&app.mode, Mode::PluginForm(f) if f.is_websocket()), "the label keeps the choice");
+    click(&mut app, text_x + 2, r.y);
+    assert!(matches!(&app.mode, Mode::PluginForm(f) if !f.is_websocket()));
+}
+
+#[test]
+fn ctrl_c_closes_a_popup_and_does_not_quit() {
+    let (_t, mut app) = app();
+    app.switch_tab(Tab::Plugins);
+    ctrl(&mut app, 'n');
+    ctrl(&mut app, 'c');
+    assert!(matches!(app.mode, Mode::Normal) && !app.quit, "the form closes");
+    app.switch_tab(Tab::Snippets);
+    ctrl(&mut app, 'n');
+    assert!(matches!(app.mode, Mode::Input(..)));
+    ctrl(&mut app, 'c');
+    assert!(matches!(app.mode, Mode::Normal) && !app.quit, "the prompt closes");
+    ctrl(&mut app, 'c');
+    assert!(app.quit, "with nothing open, Ctrl-C quits");
 }

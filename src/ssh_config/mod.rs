@@ -7,15 +7,39 @@ use std::path::{Path, PathBuf};
 pub enum Source {
     Config,
     KnownHosts,
+    /// The host is not in an ssh file. sx knows it from the `[hosts]` table of its own config: the
+    /// user connected to it, or saved options for it.
+    History,
+    /// A plugin gave the host. The name is the name of the plugin.
+    Plugin(String),
 }
 
 impl Source {
     /// Name shown in the host list.
-    pub fn label(&self) -> &'static str {
+    pub fn label(&self) -> &str {
         match self {
             Source::Config => "config",
             Source::KnownHosts => "known_hosts",
+            Source::History => "history",
+            Source::Plugin(name) => name,
         }
+    }
+}
+
+/// What a plugin tells about a host, to search for it and to read about it. Nothing here goes to ssh.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct HostInfo {
+    /// Words about the host, such as a role or a region. The host search matches them.
+    pub tags: Vec<String>,
+    /// Facts about the host, such as an instance id. The Hosts page shows them for the selected host.
+    pub meta: std::collections::BTreeMap<String, String>,
+}
+
+impl HostInfo {
+    /// Whether the text is in a tag or in the value of a meta entry, ignoring case.
+    pub fn contains(&self, text: &str) -> bool {
+        let text = text.trim().to_lowercase();
+        !text.is_empty() && self.tags.iter().chain(self.meta.values()).any(|t| t.to_lowercase().contains(&text))
     }
 }
 
@@ -26,11 +50,15 @@ pub struct HostEntry {
     pub user: Option<String>,
     pub port: Option<String>,
     pub source: Source,
+    /// ssh arguments that a plugin sets for the host. ssh does not know the alias of a plugin host,
+    /// so these name the real one. They are empty for a host from `~/.ssh/config`.
+    pub plugin_args: Vec<String>,
+    pub info: HostInfo,
 }
 
 impl HostEntry {
-    fn new(alias: &str, source: Source) -> Self {
-        HostEntry { alias: alias.to_string(), hostname: None, user: None, port: None, source }
+    pub fn new(alias: &str, source: Source) -> Self {
+        HostEntry { alias: alias.to_string(), hostname: None, user: None, port: None, source, plugin_args: Vec::new(), info: HostInfo::default() }
     }
 
     /// `user@hostname:port`, only the parts that are known.
