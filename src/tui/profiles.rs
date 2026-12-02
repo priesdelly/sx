@@ -415,7 +415,8 @@ impl App {
             .map(|p| {
                 let mark = if *p == self.cfg.default_profile { " *" } else { "" };
                 let own = self.cfg.profiles.contains_key(p);
-                ListItem::new(Span::styled(format!("{p}{mark}"), if own { Style::new() } else { Style::new().fg(Color::Cyan) }))
+                let plugin_mark = if own { "" } else { PLUGIN_MARK };
+                ListItem::new(Span::styled(format!("{plugin_mark}{p}{mark}"), if own { Style::new() } else { Style::new().fg(Color::Cyan) }))
             })
             .collect();
         let list = List::new(items).block(block).highlight_style(Style::new().add_modifier(Modifier::REVERSED));

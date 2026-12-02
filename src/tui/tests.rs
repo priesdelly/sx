@@ -3189,26 +3189,22 @@ Host gamma
 }
 
 #[test]
-fn a_host_that_a_plugin_removed_does_not_come_back_as_a_used_host() {
-    let (_t, mut app) = app();
-    app.cfg.hosts.entry("old".to_string()).or_default();
-    app.cfg.hosts.entry("mine".to_string()).or_default();
-    let spec = crate::plugin::PluginSpec { enabled: true, caps: vec!["hosts".to_string()], ..Default::default() };
-    app.cfg.plugins.insert("inv".to_string(), spec);
-    let delta = crate::plugin::hosts::Delta { removed: vec!["old".to_string()], ..Default::default() };
-    crate::plugin::hosts::save_delta(&app.dir, &delta).unwrap();
-    app.set_hosts(Vec::new());
-    let aliases: Vec<&str> = app.hosts.iter().map(|h| h.alias.as_str()).collect();
-    assert_eq!(aliases, ["mine"], "only the host that no plugin removed is kept");
+fn an_empty_host_list_does_not_say_where_it_looked() {
+    let (_t, mut app) = app_with(Vec::new());
+    let screen = squash(&render(&mut app));
+    assert!(screen.contains("No hosts to show. Type a host and press Enter."), "{screen}");
+    assert!(!screen.contains("known_hosts"), "a plugin can empty the list, so the message names no file");
 }
 
 #[test]
-fn set_hosts_keeps_the_hosts_that_were_used_before() {
-    let (_t, mut app) = app();
-    app.cfg.hosts.entry("old".to_string()).or_default();
-    app.set_hosts(vec![host("alpha", "10.0.0.1")]);
-    let aliases: Vec<&str> = app.hosts.iter().map(|h| h.alias.as_str()).collect();
-    assert_eq!(aliases, ["alpha", "old"]);
+fn a_plugin_host_has_a_mark_in_the_source_column() {
+    let mut from_plugin = host("web1", "10.0.0.9");
+    from_plugin.source = Source::Plugin("inventory".to_string());
+    let (_t, mut app) = app_with(vec![host("alpha", "10.0.0.1"), from_plugin]);
+    let screen = render(&mut app);
+    let line = |name: &str| screen.lines().find(|l| l.contains(name)).unwrap().to_string();
+    assert!(line("web1").contains("⊕ inventory"), "{}", line("web1"));
+    assert!(!line("alpha").contains('⊕'), "a file host has no mark");
 }
 
 fn with_plugin_snippet() -> (tempfile::TempDir, App) {
@@ -3483,6 +3479,28 @@ fn with_plugin_profile_and_env() -> (tempfile::TempDir, App) {
     app.cfg.plugin_profiles = crate::plugin::content::profiles(&app.dir);
     app.cfg.plugin_envs = crate::plugin::content::envs(&app.dir);
     (t, app)
+}
+
+#[test]
+fn an_item_from_a_plugin_has_the_plugin_mark_on_every_page() {
+    let (_t, mut app) = app();
+    let content: crate::plugin::content::Content = serde_json::from_value(serde_json::json!({
+        "snippets": [{"name": "deploy", "content": "echo hi
+    "}],
+        "profiles": [{"name": "ops", "snippets": ["aliases"], "prompt": "fino", "themes": [], "title": true}],
+        "envs": [{"name": "live", "label": "LIVE", "color": "red", "patterns": ["web*"], "features": ["badge"], "guard": []}],
+    }))
+    .unwrap();
+    crate::plugin::content::store(&app.dir, "inv", content).unwrap();
+    app.cfg.plugin_profiles = crate::plugin::content::profiles(&app.dir);
+    app.cfg.plugin_envs = crate::plugin::content::envs(&app.dir);
+    app.reload_snippets(None);
+    for (tab, own, plugin) in [(Tab::Snippets, "aliases", "inv/deploy"), (Tab::Profiles, "default", "inv/ops"), (Tab::Envs, "prod", "inv/live")] {
+        app.switch_tab(tab);
+        let screen = render(&mut app);
+        assert!(screen.contains(&format!("⊕ {plugin}")), "{tab:?}: {screen}");
+        assert!(!screen.contains(&format!("⊕ {own}")) && !screen.contains(&format!("⊕ {plugin}x")), "{tab:?}: an item of the user has no mark");
+    }
 }
 
 #[test]

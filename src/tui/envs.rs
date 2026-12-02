@@ -329,7 +329,10 @@ impl App {
             .map(|(name, env, own)| {
                 let badge = format!(" {} ", env.label_for(name));
                 let text = if own { Style::new() } else { Style::new().fg(Color::Cyan) };
-                ListItem::new(Line::from(vec![Span::styled(badge, badge_style(&env.color)), Span::styled(format!(" {name}"), text)]))
+                ListItem::new(Line::from(vec![
+                    Span::styled(badge, badge_style(&env.color)),
+                    Span::styled(format!(" {}{name}", if own { "" } else { PLUGIN_MARK }), text),
+                ]))
             })
             .collect();
         let hl = if self.env_focus == EnvFocus::List { Modifier::REVERSED } else { Modifier::BOLD };

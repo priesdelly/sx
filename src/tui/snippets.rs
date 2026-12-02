@@ -288,10 +288,15 @@ impl App {
         let block = Block::bordered().title(" Snippets ");
         let inner = block.inner(left);
         self.hits.snip_list = inner;
-        let items: Vec<ListItem> = self.snippets.iter().map(|s| ListItem::new(s.clone()).style(Style::new().fg(kind_color(s)))).collect();
-        let list = List::new(items)
-            .block(block)
-            .highlight_style(Style::new().add_modifier(Modifier::REVERSED));
+        let items: Vec<ListItem> = self
+            .snippets
+            .iter()
+            .map(|s| {
+                let text = if config::snippet_plugin(s).is_some() { format!("{PLUGIN_MARK}{s}") } else { s.clone() };
+                ListItem::new(text).style(Style::new().fg(kind_color(s)))
+            })
+            .collect();
+        let list = List::new(items).block(block).highlight_style(Style::new().add_modifier(Modifier::REVERSED));
         f.render_stateful_widget(list, left, &mut self.snip_state);
         let bar_a = Rect { x: left.x, width: left.width, ..inner };
         Self::scrollbar(f, bar_a, self.snippets.len(), self.snip_state.offset());

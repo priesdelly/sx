@@ -297,6 +297,10 @@ fn inside(r: Rect, x: u16, y: u16) -> bool {
     x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height
 }
 
+/// Before the name of an item that a plugin gave (a host, a snippet, a profile, an environment), so
+/// it is easy to tell from an item of the user.
+const PLUGIN_MARK: &str = "⊕ ";
+
 fn truncate(s: &str, w: u16) -> String {
     let w = w as usize;
     if s.chars().count() <= w {

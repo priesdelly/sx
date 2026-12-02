@@ -13,7 +13,15 @@ pub(super) const COL_TARGET: u16 = 30;
 pub(super) const COL_PROFILE: u16 = 12;
 
 /// Wide enough for `known_hosts`.
-pub(super) const COL_SOURCE: u16 = 12;
+pub(super) const COL_SOURCE: u16 = 18;
+
+/// What the source column shows for a host.
+fn source_text(source: &Source) -> String {
+    match source {
+        Source::Plugin(name) => format!("{PLUGIN_MARK}{name}"),
+        other => other.label().to_string(),
+    }
+}
 
 const COL_USED: u16 = 12;
 
@@ -575,7 +583,7 @@ impl App {
 
         if vis.is_empty() {
             let msg = if self.filter_text().trim().is_empty() {
-                "No hosts found in ~/.ssh/config or known_hosts. Type a host and press Enter.".to_string()
+                "No hosts to show. Type a host and press Enter.".to_string()
             } else {
                 format!("No match. Press Enter to run: ssh {}", self.filter_text().trim())
             };
@@ -617,7 +625,7 @@ impl App {
                         Style::new().fg(if off { Color::DarkGray } else { Color::Green }),
                     ),
                     self.env_cell(&h.alias),
-                    Span::styled(truncate(h.source.label(), COL_SOURCE), Style::new().add_modifier(Modifier::DIM)),
+                    Span::styled(truncate(&source_text(&h.source), COL_SOURCE), Style::new().add_modifier(Modifier::DIM)),
                     Span::styled(used, Style::new().add_modifier(Modifier::DIM)),
                 ]);
                 ListItem::new(Line::from(spans))
