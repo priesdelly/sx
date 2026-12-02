@@ -1046,11 +1046,24 @@ fn prompt_of(app: &App, profile: &str) -> Option<String> {
 }
 
 #[test]
+fn prompt_themes_are_listed_a_to_z() {
+    let (_t, mut app) = app();
+    config::write_snippet(&app.dir, "Zed.prompt", "export PS1='z> '\n").unwrap();
+    config::write_snippet(&app.dir, "mine.prompt", "export PS1='m> '\n").unwrap();
+    app.reload_snippets(None);
+    let names = app.theme_names();
+    let mut sorted = names.clone();
+    sorted.sort_by_key(|n| n.to_lowercase());
+    assert_eq!(names, sorted);
+    assert!(names.iter().position(|n| n == "mine.prompt") < names.iter().position(|n| n == "Zed.prompt"));
+}
+
+#[test]
 fn prompt_picker_lists_themes_with_preview() {
     let (_t, mut app) = app();
     app.switch_tab(Tab::Profiles);
     let screen = render(&mut app);
-    for s in ["Prompt","(server's own)", "minimal", "two-line", "timestamp", "(•) [x] fino", "you at server"] {
+    for s in ["Prompt","(server's own)", "af-magic", "aliens", "arrow", "(•) [x] fino", "you at server"] {
         assert!(screen.contains(s), "missing {s:?}\n{screen}");
     }
 }
@@ -1061,8 +1074,8 @@ fn arrow_keys_choose_and_save_a_prompt() {
     app.switch_tab(Tab::Profiles);
     key(&mut app, KeyCode::Right); // focus the prompt picker
     assert_eq!(app.prof_focus, ProfFocus::Prompt);
-    let at = prompt::THEMES.iter().position(|t| t.0 == prompt::DEFAULT_THEME).unwrap();
-    let next = prompt::THEMES[at + 1].0;
+    let names = app.theme_names();
+    let next = names[names.iter().position(|n| n == prompt::DEFAULT_THEME).unwrap() + 1].as_str();
     key(&mut app, KeyCode::Down); // the default theme -> the next one: only a preview
     assert_eq!(prompt_of(&app, "default").as_deref(), Some(prompt::DEFAULT_THEME), "moving does not apply");
     let screen = render(&mut app);
@@ -1072,13 +1085,13 @@ fn arrow_keys_choose_and_save_a_prompt() {
     assert_eq!(prompt_of(&app, "default").as_deref(), Some(next));
     assert!(render(&mut app).contains(&format!("(•) [x] {next}")));
     assert_eq!(Config::load(&app.dir).unwrap(), app.cfg);
-    for _ in 0..prompt::THEMES.len() + 2 {
+    for _ in 0..names.len() + 2 {
         key(&mut app, KeyCode::Down); // stops at the last theme
     }
     assert_eq!(prompt_of(&app, "default").as_deref(), Some(next));
     key(&mut app, KeyCode::Enter);
-    assert_eq!(prompt_of(&app, "default").as_deref(), Some(prompt::THEMES.last().unwrap().0));
-    for _ in 0..prompt::THEMES.len() + 2 {
+    assert_eq!(prompt_of(&app, "default").as_deref(), names.last().map(String::as_str));
+    for _ in 0..names.len() + 2 {
         key(&mut app, KeyCode::Up); // stops at "(server's own)"
     }
     assert!(render(&mut app).contains("the server keeps its own prompt"), "the preview follows the cursor");
@@ -1101,7 +1114,7 @@ fn clicking_a_theme_picks_it_and_wheel_moves_it() {
     assert_eq!(app.prompt_cursor_row(), 2);
     assert_eq!(prompt_of(&app, "default").as_deref(), Some(prompt::DEFAULT_THEME));
     click(&mut app, l.x + 1, l.y + 1); // the radio mark applies the row
-    assert_eq!(prompt_of(&app, "default").as_deref(), Some("minimal"));
+    assert_eq!(prompt_of(&app, "default").as_deref(), Some("af-magic"));
     click(&mut app, l.x + 1, l.y); // "(server's own)"
     assert_eq!(prompt_of(&app, "default"), None);
 }
@@ -1115,14 +1128,14 @@ fn each_profile_keeps_its_own_prompt() {
     key(&mut app, KeyCode::Enter); // selects the new profile, which has no prompt yet
     assert_eq!(prompt_of(&app, "work"), None);
     key(&mut app, KeyCode::Right);
-    key(&mut app, KeyCode::Down); // minimal
-    key(&mut app, KeyCode::Down); // green
+    key(&mut app, KeyCode::Down); // af-magic
+    key(&mut app, KeyCode::Down); // aliens
     key(&mut app, KeyCode::Enter);
-    assert_eq!(prompt_of(&app, "work").as_deref(), Some("green"));
+    assert_eq!(prompt_of(&app, "work").as_deref(), Some("aliens"));
     assert_eq!(prompt_of(&app, "default").as_deref(), Some(prompt::DEFAULT_THEME));
     key(&mut app, KeyCode::Down);
     key(&mut app, KeyCode::Enter);
-    assert_eq!(prompt_of(&app, "work").as_deref(), Some("two-line"));
+    assert_eq!(prompt_of(&app, "work").as_deref(), Some("arrow"));
     assert_eq!(prompt_of(&app, "default").as_deref(), Some(prompt::DEFAULT_THEME)); // untouched
 }
 
@@ -1412,9 +1425,10 @@ fn prompt_snippets_are_themes_not_snippets_to_send() {
     assert!(app.theme_names().contains(&"mine.prompt".to_string()));
     assert!(!app.grid_items().contains(&"mine.prompt".to_string()));
     app.switch_tab(Tab::Profiles);
-    // pick it with the keyboard: it is the last row, so the list scrolls down to it
+    // pick it with the keyboard: the list scrolls down to it
     key(&mut app, KeyCode::Right);
-    for _ in 0..40 {
+    let row = app.theme_names().iter().position(|n| n == "mine.prompt").unwrap() + 1;
+    for _ in app.prompt_cursor_row()..row {
         key(&mut app, KeyCode::Down);
     }
     key(&mut app, KeyCode::Enter);
@@ -3070,8 +3084,9 @@ fn the_preview_says_when_a_theme_needs_a_nerd_font() {
     app.switch_tab(Tab::Profiles);
     key(&mut app, KeyCode::Right); // focus the prompt picker
     assert!(!squash(&render(&mut app)).contains("Requires Nerd Font"), "fino draws no symbols");
-    for _ in 0..prompt::THEMES.len() {
-        key(&mut app, KeyCode::Down); // the last theme is a powerline one
+    let row = app.theme_names().iter().position(|n| n == "paradox").unwrap() + 1;
+    for _ in app.prompt_cursor_row()..row {
+        key(&mut app, KeyCode::Down); // paradox is a powerline theme
     }
     let screen = render(&mut app);
     assert!(screen.contains("Requires Nerd Font"), "{screen}");
@@ -3084,7 +3099,8 @@ fn space_adds_a_theme_to_sx_theme_and_enter_still_uses_it() {
     app.switch_tab(Tab::Profiles);
     key(&mut app, KeyCode::Right); // focus the prompt picker
     key(&mut app, KeyCode::Down); // fino -> the next theme, only a preview
-    let next = prompt::THEMES[prompt::THEMES.iter().position(|t| t.0 == prompt::DEFAULT_THEME).unwrap() + 1].0;
+    let names = app.theme_names();
+    let next = names[names.iter().position(|n| n == prompt::DEFAULT_THEME).unwrap() + 1].as_str();
     let listed = |app: &App| app.cfg.profiles["default"].themes.clone();
     assert!(listed(&app).is_empty(), "no theme is listed by default");
     key(&mut app, KeyCode::Char(' '));

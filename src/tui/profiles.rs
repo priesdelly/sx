@@ -18,13 +18,15 @@ impl App {
         self.profile_names().get(self.prof_state.selected()?).cloned()
     }
 
-    /// Every prompt theme you can pick: the built-in ones, then your own `*.prompt` snippets.
+    /// Every prompt theme you can pick, A to Z: the built-in ones and your own `*.prompt` snippets.
     pub(super) fn theme_names(&self) -> Vec<String> {
-        prompt::THEMES
+        let mut names: Vec<String> = prompt::THEMES
             .iter()
             .map(|(n, _)| n.to_string())
             .chain(self.snippets.iter().filter(|s| config::is_prompt_snippet(s)).cloned())
-            .collect()
+            .collect();
+        names.sort_by_key(|n| n.to_lowercase());
+        names
     }
 
     /// Snippets a profile or host can send (everything but prompt themes), in grid order.

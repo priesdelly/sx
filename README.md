@@ -343,7 +343,7 @@ These are the profile's own theme and the ones you tick with `Space` in the Prom
 `sx` sends no other theme, so each one you tick makes the payload bigger.
 A profile with no ticked theme offers only its own.
 
-`sx-theme -l` lists the names.
+`sx-theme -l` lists the names, and the preview shows them, in A-Z order.
 A theme you pick lasts until you exit.
 
 ### `clip`

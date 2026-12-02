@@ -462,6 +462,7 @@ fn theme_switcher(dir: &Path, wanted: &[String], current: Option<&str>) -> Optio
     let mut names: Vec<String> = prompt::THEMES.iter().map(|(n, _)| n.to_string()).collect();
     names.extend(list_snippets(dir).into_iter().filter(|n| is_prompt_snippet(n)));
     names.retain(|n| !n.contains(['\'', ' ']) && (wanted.contains(n) || current == Some(n.as_str())));
+    names.sort_by_key(|n| n.to_lowercase());
     if names.is_empty() {
         return None;
     }
