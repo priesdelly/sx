@@ -342,7 +342,7 @@ pub const THEMES: &[(&str, &str)] = &[
     (
         "kali",
         concat!(
-            r##"export PS1='\[\e[0;94m\]\[\e[0;32m\]┌──(\[\e[0;94m\]\u㉿\h\[\e[0;32m\])\[\e[0;94m\]\[\e[0m\]\[\e[0;32m\]-[\[\e[0m\]\w\[\e[0;32m\]]\[\e[0m\]$(s=$?;b=$(git branch --show-current 2>/dev/null);if [ -n "$b" ];then printf "\[\e[0m\]\[\e[0;32m\]-[\[\e[0m\] %s\[\e[0;32m\]]\[\e[0m\]" "$b";else printf "";fi;exit $s)\[\e[0m\]\[\e[31m\]"##,
+            r##"export PS1='\[\e[0;94m\]\[\e[0;32m\]┌──(\[\e[0;94m\]\u@\h\[\e[0;32m\])\[\e[0;94m\]\[\e[0m\]\[\e[0;32m\]-[\[\e[0m\]\w\[\e[0;32m\]]\[\e[0m\]$(s=$?;b=$(git branch --show-current 2>/dev/null);if [ -n "$b" ];then printf "\[\e[0m\]\[\e[0;32m\]-[\[\e[0m\] %s\[\e[0;32m\]]\[\e[0m\]" "$b";else printf "";fi;exit $s)\[\e[0m\]\[\e[31m\]"##,
             rc_inline!(),
             r##"\[\e[0m\]\n\[\e[0;94m\]\[\e[0;32m\]└─\[\e[0;94m\]\$\[\e[0m\] '
 "##
