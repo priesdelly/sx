@@ -38,6 +38,7 @@ enum TextDrag {
     Search,
     Env,
     Form,
+    PluginForm,
 }
 
 /// The cursor move that a key makes in a text box. A box of one line has no move by rows.
@@ -133,8 +134,6 @@ enum InputKind {
     DuplicateEnv(String),
     /// Holds the name of the environment being renamed.
     RenameEnv(String),
-    /// A name and a command, separated by spaces.
-    NewPlugin,
 }
 
 #[derive(Clone, Debug)]
@@ -172,6 +171,8 @@ enum Mode {
     HostForm(Box<HostForm>),
     /// Choosing one of a host's named options to connect with.
     OptionsPicker(Box<OptionsPicker>),
+    /// Adding a plugin: how to reach it and where it is.
+    PluginForm(Box<PluginForm>),
 }
 
 /// Which pane of the Profiles tab has the keyboard.
@@ -208,6 +209,7 @@ struct Hits {
     /// clickable key hints.
     form_area: Rect,
     form_fields: Rect,
+    plug_form_fields: Rect,
     form_options: Vec<(Rect, Option<String>)>,
     form_keys: Vec<(Rect, KeyEvent)>,
     /// Widths of the host list's adaptive columns, as last drawn.
@@ -262,9 +264,9 @@ pub struct App {
     plug_cache: crate::plugin::content::Cache,
     plug_notes: std::collections::BTreeMap<String, String>,
     plug_hosts_note: std::collections::BTreeMap<String, String>,
+    /// The plugin that ended the host chain at the last refresh.
+    plug_stopped_by: Option<String>,
     plug_asking: Option<plugins::Asking>,
-    /// Where the answer about the content of the plugins arrives, when it is asked in the background.
-    content_rx: Option<std::sync::mpsc::Receiver<plugins::Found>>,
     /// A test sets the behaviour of the mock plugin that stands for every plugin.
     #[cfg(test)]
     plug_mock: Option<String>,
@@ -346,8 +348,8 @@ impl App {
             plug_cache: crate::plugin::content::load(&dir),
             plug_notes: Default::default(),
             plug_hosts_note: Default::default(),
+            plug_stopped_by: None,
             plug_asking: None,
-            content_rx: None,
             #[cfg(test)]
             plug_mock: None,
             status: None,
@@ -364,36 +366,15 @@ impl App {
             home: config::home_dir(),
             plugin_rx: None,
         };
-        app.add_used_hosts();
         app.load_editor();
         app.load_env_buf();
         app
-    }
-
-
-    /// Hosts used before but missing from ssh config/known_hosts still show up.
-    /// A host that a plugin removed does not: the plugin made the list.
-    fn add_used_hosts(&mut self) {
-        let known: Vec<String> = self.hosts.iter().map(|h| h.alias.clone()).collect();
-        let removed = if crate::plugin::hosts::active(&self.cfg).is_empty() { Vec::new() } else { crate::plugin::hosts::load_delta(&self.dir).removed };
-        for name in self.cfg.hosts.keys().filter(|k| !known.contains(k) && !removed.contains(k)).cloned().collect::<Vec<_>>() {
-            self.hosts.push(HostEntry {
-                alias: name,
-                hostname: None,
-                user: None,
-                port: None,
-                source: Source::KnownHosts,
-                plugin_args: Vec::new(),
-                info: Default::default(),
-            });
-        }
     }
 
     /// Replaces the host list, and keeps the selected host selected when it is still there.
     fn set_hosts(&mut self, hosts: Vec<HostEntry>) {
         let selected = self.selected_host().map(|i| self.hosts[i].alias.clone());
         self.hosts = hosts;
-        self.add_used_hosts();
         let at = selected.and_then(|a| self.visible().iter().position(|&i| self.hosts[i].alias == a));
         self.host_state.select(Some(at.unwrap_or(0)));
     }
@@ -405,15 +386,26 @@ impl App {
         self.plugin_rx = None;
         let problems: Vec<String> = results.results.iter().filter_map(|(n, r)| r.as_ref().err().map(|e| format!("plugin {n}: {e}"))).collect();
         let dropped: usize = results.results.iter().filter_map(|(_, r)| r.as_ref().ok()).map(|i| i.dropped).sum();
-        let hosts = crate::plugin::hosts::load_with_plugins(self.home.as_deref(), &self.cfg, &self.dir);
-        self.set_hosts(hosts);
         for (n, r) in &results.results {
             let note = match r {
-                Ok(i) => format!("the list has {} hosts", i.hosts),
+                Ok(i) => i.text(),
                 Err(e) => format!("fails: {e}"),
             };
             self.plug_hosts_note.insert(n.clone(), note);
         }
+        for (name, result) in &results.content {
+            let note = match result {
+                Ok(f) if f.changed => "the content is not what you approved".to_string(),
+                Ok(f) => format!("{} snippets, {} profiles, {} environments", f.count, f.profiles, f.envs),
+                Err(e) => format!("fails: {e}"),
+            };
+            self.plug_notes.insert(name.clone(), note);
+        }
+        self.plug_stopped_by = results.stopped_by.clone();
+        if let Some(list) = results.hosts {
+            self.set_hosts(list);
+        }
+        self.reload_plugin_content();
         if let Some(first) = problems.first() {
             self.fail(first.clone());
         } else if dropped > 0 {
@@ -493,6 +485,10 @@ impl App {
                 self.flash = Some(Instant::now());
                 return;
             }
+            // In a popup or a question, Ctrl-C closes it like Esc does, and sx keeps running.
+            if !matches!(self.mode, Mode::Normal) {
+                return self.on_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+            }
             self.flush_editor();
             self.quit = true;
             return;
@@ -509,6 +505,7 @@ impl App {
             Mode::HostSnippets(host) => self.on_key_host_snippets(k, host),
             Mode::HostForm(form) => self.on_key_host_form(k, *form),
             Mode::OptionsPicker(pick) => self.on_key_options_picker(k, *pick),
+            Mode::PluginForm(form) => self.on_key_plugin_form(k, *form),
             Mode::Normal => {
                 self.status = None;
                 match self.tab {
@@ -542,7 +539,6 @@ impl App {
                 InputKind::NewEnv => self.create_env(&buf),
                 InputKind::DuplicateEnv(from) => self.duplicate_env(&from, &buf),
                 InputKind::RenameEnv(from) => self.rename_env(&from, &buf),
-                InputKind::NewPlugin => self.add_plugin(&buf),
             },
             KeyCode::Backspace => {
                 buf.pop();
@@ -629,11 +625,12 @@ impl App {
                 (v - start) as isize
             }
         };
-        if !matches!(self.mode, Mode::Normal) && self.text_drag != Some(TextDrag::Form) {
+        if !matches!(self.mode, Mode::Normal) && !matches!(self.text_drag, Some(TextDrag::Form | TextDrag::PluginForm)) {
             return false;
         }
         match self.text_drag {
             Some(TextDrag::Form) => self.drag_form_text(x),
+            Some(TextDrag::PluginForm) => self.drag_plugin_form_text(x),
             Some(TextDrag::Snippet) => {
                 let a = self.hits.editor;
                 self.editor.drag(beyond(x, a.x, a.width), beyond(y, a.y, a.height));
@@ -700,7 +697,10 @@ impl App {
         }
         match std::mem::replace(&mut self.mode, Mode::Normal) {
             Mode::HostForm(form) => return self.on_mouse_host_form(*form, (x, y), wheel, click),
-            Mode::OptionsPicker(pick) => return self.on_mouse_options_picker(*pick, (x, y), wheel, click),
+            Mode::OptionsPicker(pick) => {
+                return self.on_mouse_options_picker(*pick, (x, y), wheel, click);
+            }
+            Mode::PluginForm(form) => return self.on_mouse_plugin_form(*form, (x, y), click),
             other => self.mode = other,
         }
         if !matches!(self.mode, Mode::Normal) {
@@ -739,6 +739,7 @@ impl App {
             Mode::HostSnippets(host) => self.draw_host_snippets(f, body, &host),
             Mode::HostForm(form) => self.draw_host_form(f, body, &form),
             Mode::OptionsPicker(pick) => self.draw_set_picker(f, body, &pick),
+            Mode::PluginForm(form) => self.draw_plugin_form(f, body, &form),
             _ => {}
         }
         self.draw_footer(f, foot);
@@ -779,8 +780,10 @@ mod envs;
 mod footer;
 mod hostedit;
 mod hosts;
+mod pluginform;
 mod plugins;
 use hostedit::{HostForm, OptionsPicker};
+use pluginform::PluginForm;
 mod profiles;
 mod snippets;
 use snippets::kind_color;

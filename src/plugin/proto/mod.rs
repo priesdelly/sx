@@ -86,14 +86,14 @@ pub enum Request {
         #[serde(default)]
         encodings: Vec<String>,
     },
-    /// Sends the host list as it is now. The plugin answers with the list it wants.
-    Hosts { hosts: Vec<HostItem> },
-    /// Asks for the snippets of the plugin.
-    Snippets {},
-    /// Asks for the profiles of the plugin.
-    Profiles {},
-    /// Asks for the environments of the plugin.
-    Envs {},
+    /// Asks for everything the plugin gives. `hosts` is the host list as it is now, and the plugin
+    /// answers with the list it wants. With `fresh`, the user asked for new data: the plugin
+    /// should not answer from its cache.
+    Sync {
+        #[serde(default)]
+        fresh: bool,
+        hosts: Vec<HostItem>,
+    },
     /// A connection is about to start. The plugin can refuse it or add ssh options.
     BeforeConnect {
         host: String,
@@ -106,7 +106,7 @@ pub enum Request {
         /// The name of the environment of the host.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         env: Option<String>,
-        /// Where the host came from: `config`, `known_hosts` or the name of a plugin.
+        /// Where the host came from: `config`, `known_hosts`, `history` or the name of a plugin.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         source: Option<String>,
     },
@@ -119,18 +119,21 @@ pub enum Request {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Reply {
     Hello(HelloReply),
-    /// The host list that the plugin wants. `stop` ends the chain: the plugins after this one are not asked.
-    Hosts {
-        hosts: Vec<HostItem>,
+    /// What the plugin gives. A part that is left out is not given: sx keeps the host list as it
+    /// was, and takes no snippets, profiles or environments. `stop` ends the chain: the plugins
+    /// after this one are not asked. Snippets, profiles and environments are read-only in sx.
+    Sync {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        hosts: Option<Vec<HostItem>>,
         #[serde(default)]
         stop: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        snippets: Option<Vec<SnippetItem>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        profiles: Option<Vec<ProfileItem>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        envs: Option<Vec<EnvItem>>,
     },
-    /// The snippets of the plugin. sx keeps them read-only.
-    Snippets { snippets: Vec<SnippetItem> },
-    /// The profiles of the plugin. sx keeps them read-only.
-    Profiles { profiles: Vec<ProfileItem> },
-    /// The environments of the plugin. sx keeps them read-only.
-    Envs { envs: Vec<EnvItem> },
     /// The answer to `before_connect`. `block` refuses the connection and `reason` says why.
     /// `ssh_args` are options that sx checks, and then adds after the ones of the user.
     BeforeConnect {
@@ -240,7 +243,7 @@ pub struct HostItem {
     pub tags: Vec<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub meta: BTreeMap<String, String>,
-    /// Where the host came from: `config`, `known_hosts` or the name of a plugin. sx sets it in what
+    /// Where the host came from: `config`, `known_hosts`, `history` or the name of a plugin. sx sets it in what
     /// it sends. sx ignores it in what comes back.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,

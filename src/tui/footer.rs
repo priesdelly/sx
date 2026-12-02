@@ -23,7 +23,6 @@ impl App {
                     ),
                     InputKind::DuplicateEnv(from) => format!("copy of environment {from} as"),
                     InputKind::RenameEnv(from) => format!("rename environment {from} to"),
-                    InputKind::NewPlugin => "new plugin: a name, then its command or its URL".to_string(),
                 };
                 Line::from(vec![
                     Span::styled(format!(" {label}: "), Style::new().fg(Color::Cyan)),
@@ -51,10 +50,8 @@ impl App {
                 };
                 ask(format!(" Delete {what}? (y/N)"))
             }
-            Mode::HostSnippets(host) => {
-                Line::styled(format!(" Extra snippets for {host}, on top of its profile"), Style::new().fg(Color::Cyan))
-            }
-            Mode::HostForm(_) | Mode::OptionsPicker(_) => match self.shown_status() {
+            Mode::HostSnippets(host) => Line::styled(format!(" Extra snippets for {host}, on top of its profile"), Style::new().fg(Color::Cyan)),
+            Mode::HostForm(_) | Mode::OptionsPicker(_) | Mode::PluginForm(_) => match self.shown_status() {
                 Some((m, true)) => Line::styled(format!(" {m}"), Style::new().fg(Color::Red)),
                 _ => Line::raw(""),
             },
@@ -81,7 +78,8 @@ impl App {
                 ("Enter", "connect once"),
                 ("Esc", "cancel"),
             ],
-            (Mode::OptionsPicker(_), _) => &[("Up/Down", "choose"), ("Enter", "connect"), ("Esc", "close")],
+            (Mode::PluginForm(_), _) => &[("Enter", "add"), ("Esc", "cancel"), ("Tab", "next field")],
+            (Mode::OptionsPicker(_), _) => &[("↑/↓", "choose"), ("Enter", "connect"), ("Esc", "close")],
             (_, Tab::Hosts) => &[
                 ("Enter", "connect"),
                 ("^P", "profile"),
@@ -131,7 +129,7 @@ impl App {
         let desc_style = Style::new().add_modifier(Modifier::DIM);
         let toggle = ("F2", if self.mouse { "select text" } else { "mouse" });
         let mut hints = hints.to_vec();
-        if !matches!(self.mode, Mode::Input(..) | Mode::HostSnippets(_) | Mode::HostForm(_) | Mode::OptionsPicker(_)) {
+        if !matches!(self.mode, Mode::Input(..) | Mode::HostSnippets(_) | Mode::HostForm(_) | Mode::OptionsPicker(_) | Mode::PluginForm(_)) {
             hints.push(toggle);
         }
         // The pick key does nothing for a host without named options, so it is not lit up.

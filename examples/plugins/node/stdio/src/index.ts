@@ -44,18 +44,16 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   }
   switch (msg.type) {
     case "hello":
-      reply(msg.id, { type: "hello", protocol: 1, name: "example", version: "1.0.0", caps: ["hosts", "snippets"], transports: ["stdio"] });
+      reply(msg.id, { type: "hello", protocol: 1, name: "example.node-stdio", version: "1.0.0", caps: ["hosts", "snippets"], transports: ["stdio"] });
       break;
-    case "hosts": {
+    case "sync": {
       // sx sends the list as it is. The plugin answers with the list it wants,
-      // so it sends back every host it got, and adds its own.
+      // so it sends back every host it got, and adds its own. It answers with its
+      // snippets in the same message.
       const hosts = (msg.hosts ?? []).filter((h) => h.alias !== HOST.alias);
-      reply(msg.id, { type: "hosts", hosts: [...hosts, HOST] });
+      reply(msg.id, { type: "sync", hosts: [...hosts, HOST], snippets: [SNIPPET] });
       break;
     }
-    case "snippets":
-      reply(msg.id, { type: "snippets", snippets: [SNIPPET] });
-      break;
     default:
       reply(msg.id, { type: "error", code: "unsupported", message: "unknown request" });
   }

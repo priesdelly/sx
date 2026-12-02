@@ -18,7 +18,7 @@ use super::transport::Transport;
 use super::trust::{self, Approval};
 use super::{review_transport, transport_for};
 
-pub const USAGE: &str = "usage: sx plugin list | add <name> -- <command> [args] | remove <name> | enable <name> [--yes] | disable <name> | status [name] | refresh | move <name> <first|last|up|down> | init <python|node> [stdio|websocket]";
+pub const USAGE: &str = "usage: sx plugin list | add [--yes] [--name <name>] -- <command> [args] | add [--yes] [--name <name>] --url <url> [--token <token>] | remove <name> | enable <name> [--yes] | disable <name> | status [name] | refresh | move <name> <first|last|up|down>";
 
 pub fn add(cfg: &mut Config, name: &str, command: Vec<String>) -> Result<(), String> {
     check_name(name)?;
@@ -33,16 +33,13 @@ pub fn add(cfg: &mut Config, name: &str, command: Vec<String>) -> Result<(), Str
 }
 
 /// Saves a plugin that is a WebSocket server. It is off.
-pub fn add_url(cfg: &mut Config, name: &str, url: &str, token_env: Option<&str>) -> Result<(), String> {
+pub fn add_url(cfg: &mut Config, name: &str, url: &str) -> Result<(), String> {
     check_name(name)?;
     super::spec::check_url(url)?;
-    if let Some(var) = token_env {
-        super::spec::check_token_env(var)?;
-    }
     if cfg.plugins.contains_key(name) {
         return Err(format!("a plugin named {name} exists, remove it first"));
     }
-    cfg.plugins.insert(name.to_string(), PluginSpec { url: Some(url.to_string()), token_env: token_env.map(String::from), ..PluginSpec::default() });
+    cfg.plugins.insert(name.to_string(), PluginSpec { url: Some(url.to_string()), ..PluginSpec::default() });
     cfg.plugin_order.retain(|n| n != name);
     cfg.plugin_order.push(name.to_string());
     Ok(())
@@ -138,11 +135,48 @@ pub struct Review {
 /// Starts the plugin once, to see what it offers.
 pub fn review(cfg: &Config, name: &str, transport: &mut dyn Transport) -> Result<Review, String> {
     let spec = cfg.plugins.get(name).ok_or_else(|| format!("no plugin named {name}"))?;
+    review_spec(name, spec, transport)
+}
+
+/// Starts a plugin that is not saved yet, to see what it calls itself and what it offers. Its name
+/// is the name that it gives, and it must be of the form `namespace.name`.
+pub fn review_new(spec: &PluginSpec, transport: &mut dyn Transport) -> Result<Review, String> {
+    let mut r = review_spec("", spec, transport)?;
+    super::spec::check_plugin_id(&r.answers_as)?;
+    r.name = r.answers_as.clone();
+    Ok(r)
+}
+
+/// Saves a plugin that the user has seen in a review, and turns it on with what the review says.
+pub fn install(cfg: &mut Config, spec: &PluginSpec, r: &Review) -> Result<(), String> {
+    match &spec.url {
+        Some(url) => {
+            add_url(cfg, &r.name, url)?;
+            if let Some(saved) = cfg.plugins.get_mut(&r.name) {
+                saved.token = spec.token.clone();
+            }
+        }
+        None => add(cfg, &r.name, spec.command.clone())?,
+    }
+    approve(cfg, r)
+}
+
+fn review_spec(name: &str, spec: &PluginSpec, transport: &mut dyn Transport) -> Result<Review, String> {
     let run = transport.exchange(&[], spec.timeout()).map_err(|e| e.to_string())?;
     let (grant, ignored): (Vec<String>, Vec<String>) = run.hello.caps.iter().cloned().partition(|c| KNOWN_CAPS.contains(&c.as_str()));
     let title = if run.hello.version.is_empty() { run.hello.name.clone() } else { format!("{} {}", run.hello.name, run.hello.version) };
-    let content = content::fetch(spec, transport, &grant)?;
-    Ok(Review { name: name.to_string(), target: target(spec), label: target_label(spec), url: spec.url.clone(), title, answers_as: run.hello.name.clone(), grant, ignored, content })
+    let content = content::fetch(spec, transport, &grant, true)?;
+    Ok(Review {
+        name: name.to_string(),
+        target: target(spec),
+        label: target_label(spec),
+        url: spec.url.clone(),
+        title,
+        answers_as: run.hello.name.clone(),
+        grant,
+        ignored,
+        content,
+    })
 }
 
 /// What a capability lets a plugin do, for the question that the user answers.
@@ -160,42 +194,42 @@ fn describe(cap: &str) -> &'static str {
 }
 
 pub fn show(r: &Review) -> String {
-    let mut out = format!("plugin {} ({})\n{}: {}\n", r.name, r.title, r.label, r.target);
+    // A blank line separates the blocks.
+    let mut label = r.label.to_string();
+    label[..1].make_ascii_uppercase();
+    let mut out = format!("Plugin {} ({})\n{label}: {}\n\n", r.name, r.title, r.target);
     if r.grant.is_empty() {
-        out.push_str("it offers nothing that this sx can use\n");
+        out.push_str("It offers nothing that this sx can use.\n");
     } else {
-        out.push_str("it can:\n");
+        out.push_str("Permissions:\n");
         for cap in &r.grant {
-            out.push_str(&format!("  {cap}: {}\n", describe(cap)));
+            out.push_str(&format!("  - {}\n", describe(cap)));
         }
     }
-    if !r.content.is_empty() {
-        out.push_str(&format!("content hash: {}\n", content::hash(&r.content)));
-    }
     if !r.content.profiles.is_empty() {
-        out.push_str("profiles:\n");
+        out.push_str("\nProfiles:\n");
         for p in &r.content.profiles {
             let prompt = p.prompt.as_deref().unwrap_or("the prompt of the server");
-            out.push_str(&format!("  {}/{}  prompt: {prompt}, {} snippets\n", r.name, p.name, p.snippets.len()));
+            out.push_str(&format!("  - {}/{}  prompt: {prompt}, {} snippets\n", r.name, p.name, p.snippets.len()));
         }
     }
     if !r.content.envs.is_empty() {
-        out.push_str("environments:\n");
+        out.push_str("\nEnvironments:\n");
         for e in &r.content.envs {
-            out.push_str(&format!("  {}/{}  features: {}\n", r.name, e.name, e.features.join(", ")));
+            out.push_str(&format!("  - {}/{}  features: {}\n", r.name, e.name, e.features.join(", ")));
             if !e.guard.is_empty() {
-                out.push_str(&format!("    it asks before these commands: {}\n", e.guard.join(", ")));
+                out.push_str(&format!("    Asks before these commands: {}\n", e.guard.join(", ")));
             }
         }
     }
     if !r.content.snippets.is_empty() {
-        out.push_str(&format!("snippets ({} bytes):\n", content::size(&r.content.snippets)));
+        out.push_str(&format!("\nSnippets ({} bytes):\n", content::size(&r.content.snippets)));
         for s in &r.content.snippets {
-            out.push_str(&format!("  {}/{}  {} bytes\n", r.name, s.name, s.content.len()));
+            out.push_str(&format!("  - {}/{}  {} bytes\n", r.name, s.name, s.content.len()));
         }
     }
     if !r.ignored.is_empty() {
-        out.push_str(&format!("not supported by this sx, ignored: {}\n", r.ignored.join(", ")));
+        out.push_str(&format!("\nNot supported by this sx, ignored: {}\n", r.ignored.join(", ")));
     }
     out
 }
@@ -215,7 +249,7 @@ pub fn approve(cfg: &mut Config, r: &Review) -> Result<(), String> {
 pub fn status(cfg: &Config, name: &str, transport: &mut dyn Transport) -> Result<Vec<String>, String> {
     let spec = cfg.plugins.get(name).ok_or_else(|| format!("no plugin named {name}"))?;
     // The text that the plugin gives now, when the user approved snippets.
-    let live = if spec.enabled && content::gives_content(&spec.caps) { Some(content::fetch(spec, transport, &spec.caps)) } else { None };
+    let live = if spec.enabled && content::gives_content(&spec.caps) { Some(content::fetch(spec, transport, &spec.caps, true)) } else { None };
     let current = match &live {
         Some(Ok(items)) => content::hash(items),
         _ => spec.approved_hash.clone(),
@@ -310,7 +344,7 @@ pub fn run(args: &[String]) -> ExitCode {
     match rest.as_slice() {
         [] | ["list"] => {
             if cfg.plugins.is_empty() {
-                println!("no plugins. Add one with: sx plugin add <name> -- <command>");
+                println!("no plugins. Add one with: sx plugin add -- <command>");
             }
             let cache = content::load(&dir);
             for (i, (name, spec)) in super::ordered(&cfg).into_iter().enumerate() {
@@ -326,37 +360,90 @@ pub fn run(args: &[String]) -> ExitCode {
             }
             ExitCode::SUCCESS
         }
-        ["add", name, "--", command @ ..] => match add(&mut cfg, name, command.iter().map(|s| s.to_string()).collect()) {
-            Ok(()) => {
-                let code = save(&cfg);
-                if code == ExitCode::SUCCESS {
-                    log::ok_out(format!("added {name}, it is off until you run: sx plugin enable {name}"));
-                }
-                code
-            }
-            Err(e) => fail(e),
-        },
-        ["add", name, "--url", url, flags @ ..] => {
-            let token_env = match flags {
-                [] => None,
-                ["--token-env", var] => Some(*var),
-                _ => return fail("usage: sx plugin add <name> --url <url> [--token-env <variable>]"),
-            };
-            match add_url(&mut cfg, name, url, token_env) {
-                Ok(()) => {
-                    let code = save(&cfg);
-                    if code == ExitCode::SUCCESS {
-                        log::ok_out(format!("added {name}, it is off until you run: sx plugin enable {name}"));
+        ["add", flags @ ..] => {
+            let usage = "usage: sx plugin add [--yes] [--name <name>] -- <command> [args]  or  sx plugin add [--yes] [--name <name>] --url <url> [--token <token>]";
+            let (mut yes, mut name, mut url, mut token, mut command) = (false, None, None, None, Vec::new());
+            let mut it = flags.iter();
+            while let Some(f) = it.next() {
+                match *f {
+                    "--yes" => yes = true,
+                    "--name" => name = it.next().map(|s| s.to_string()),
+                    "--url" => url = it.next().map(|s| s.to_string()),
+                    "--token" => token = it.next().map(|s| s.to_string()),
+                    "--" => {
+                        command = it.map(|s| s.to_string()).collect();
+                        break;
                     }
-                    code
+                    _ => return fail(usage),
                 }
-                Err(e) => fail(e),
             }
+            if url.is_some() == !command.is_empty() {
+                return fail(usage);
+            }
+            let spec = match &url {
+                Some(u) => {
+                    if let Err(e) = super::spec::check_url(u) {
+                        return fail(e);
+                    }
+                    let token = match token.filter(|t| !t.is_empty()).map(|t| super::secret::seal(&dir, &t)).transpose() {
+                        Ok(t) => t,
+                        Err(e) => return fail(e),
+                    };
+                    PluginSpec { url, token, ..PluginSpec::default() }
+                }
+                None => {
+                    if let Err(e) = check_command(&command) {
+                        return fail(e);
+                    }
+                    PluginSpec { command, ..PluginSpec::default() }
+                }
+            };
+            let mut transport = review_transport("new", &spec, &dir);
+            let mut r = match review_new(&spec, transport.as_mut()) {
+                Ok(r) => r,
+                Err(e) => {
+                    return fail(with_stderr(vec![e], transport.stderr()).join(
+                        "
+",
+                    ));
+                }
+            };
+            if let Some(n) = name {
+                if let Err(e) = check_name(&n) {
+                    return fail(e);
+                }
+                r.name = n;
+            }
+            if cfg.plugins.contains_key(&r.name) {
+                return fail(format!("a plugin named {} exists, remove it first", r.name));
+            }
+            eprint!("{}", show(&r));
+            if r.grant.is_empty() {
+                return fail("nothing to add");
+            }
+            if !yes {
+                if !std::io::stdin().is_terminal() || !std::io::stderr().is_terminal() {
+                    return fail("adding asks you first: run it in a terminal, or add --yes");
+                }
+                if !ask("allow it?") {
+                    eprintln!("sx: cancelled");
+                    return ExitCode::FAILURE;
+                }
+            }
+            if let Err(e) = install(&mut cfg, &spec, &r) {
+                return fail(e);
+            }
+            if let Err(e) = content::store(&dir, &r.name, r.content.clone()) {
+                return fail(format!("cannot save the snippets: {e}"));
+            }
+            let code = save(&cfg);
+            if code == ExitCode::SUCCESS {
+                log::ok_out(format!("{} is on", r.name));
+            }
+            code
         }
-        ["add", ..] => fail("usage: sx plugin add <name> -- <command> [args]  or  sx plugin add <name> --url <url> [--token-env <variable>]"),
         ["remove", name] => match remove(&mut cfg, name) {
             Ok(()) => {
-                hosts::forget(&dir);
                 content::forget(&dir, name);
                 save(&cfg)
             }
@@ -364,7 +451,6 @@ pub fn run(args: &[String]) -> ExitCode {
         },
         ["disable", name] => match disable(&mut cfg, name) {
             Ok(()) => {
-                hosts::forget(&dir);
                 content::forget(&dir, name);
                 save(&cfg)
             }
@@ -379,8 +465,12 @@ pub fn run(args: &[String]) -> ExitCode {
         },
         ["refresh"] => {
             let active = hosts::active(&cfg);
+            if active.is_empty() {
+                println!("no plugin is on with hosts approved");
+            }
+            let (_, refreshed) = hosts::refresh(config::home_dir().as_deref(), &cfg, &dir, true);
             let mut snippets_ok = true;
-            for (name, result) in content::refresh(&cfg, &dir) {
+            for (name, result) in &refreshed.content {
                 match result {
                     Ok(f) if f.changed => {
                         snippets_ok = false;
@@ -393,27 +483,22 @@ pub fn run(args: &[String]) -> ExitCode {
                     }
                 }
             }
-            if active.is_empty() {
-                println!("no plugin is on with hosts approved");
-            }
-            let base = config::home_dir().map(|h| crate::ssh_config::load_hosts(&h)).unwrap_or_default();
-            let refreshed = hosts::refresh(&cfg, &dir, &base);
             for (name, result) in &refreshed.results {
                 match result {
-                    Ok(info) if info.dropped == 0 => println!("{name}: the list has {} hosts", info.hosts),
-                    Ok(info) => println!("{name}: the list has {} hosts, {} items left out because they are not valid or came twice", info.hosts, info.dropped),
+                    Ok(info) if info.dropped == 0 => println!("{name}: {}", info.text()),
+                    Ok(info) => println!("{name}: {}, and {} items left out because they are not valid or came twice", info.text(), info.dropped),
                     Err(e) => log::error(format!("{name}: {e}")),
                 }
             }
             if let Some(name) = &refreshed.stopped_by {
-                println!("{name} ended the chain, the plugins after it were not asked");
+                println!("{name} ended the chain, the plugins after it were not asked for hosts");
             }
             if refreshed.all_ok() && snippets_ok {
                 ExitCode::SUCCESS
             } else if refreshed.all_ok() {
                 ExitCode::FAILURE
             } else {
-                log::warn("a plugin failed, so the saved hosts are as they were");
+                log::warn("a plugin failed, so its changes to the hosts are not in the list");
                 ExitCode::FAILURE
             }
         }
@@ -458,7 +543,6 @@ pub fn run(args: &[String]) -> ExitCode {
             if names.is_empty() {
                 println!("no plugins");
             }
-            let stopped_by = hosts::load_delta(&dir).stopped_by;
             let mut bad = false;
             for name in names {
                 let Some(spec) = cfg.plugins.get(&name) else { return fail(format!("no plugin named {name}")) };
@@ -466,10 +550,7 @@ pub fn run(args: &[String]) -> ExitCode {
                 match status(&cfg, &name, transport.as_mut()) {
                     Ok(lines) => {
                         bad |= lines.iter().any(|l| l.contains("fails:"));
-                        let mut lines = with_stderr(lines, transport.stderr());
-                        if stopped_by.as_deref() == Some(name.as_str()) {
-                            lines.push("  ended the chain at the last refresh".to_string());
-                        }
+                        let lines = with_stderr(lines, transport.stderr());
                         println!("{}", lines.join("\n"));
                     }
                     Err(e) => return fail(e),

@@ -14,9 +14,9 @@ pub struct PluginSpec {
     /// The address of a plugin that is a WebSocket server. A plugin has a `command` or a `url`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub url: Option<String>,
-    /// The name of the environment variable that holds the token that sx sends to a plugin at a `url`.
+    /// The token that sx sends to a plugin at a `url`, sealed with the key of this sx (see [`super::secret`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub token_env: Option<String>,
+    pub token: Option<String>,
     /// A plugin is off until the user turns it on.
     #[serde(default, skip_serializing_if = "is_false")]
     pub enabled: bool,
@@ -54,10 +54,24 @@ impl PluginSpec {
 /// Says why a name cannot be used for a plugin.
 pub fn check_name(name: &str) -> Result<(), String> {
     let ok = !name.is_empty()
-        && name.len() <= 32
-        && name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_')
-        && !name.starts_with(['-', '_']);
-    if ok { Ok(()) } else { Err("a plugin name has 1 to 32 characters: a-z, 0-9, - and _, and it does not start with - or _".into()) }
+        && name.len() <= 64
+        && name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '-' | '_' | '.'))
+        && !name.starts_with(['-', '_', '.'])
+        && !name.ends_with('.')
+        && !name.contains("..");
+    if ok { Ok(()) } else { Err("a plugin name has 1 to 64 characters: a-z, 0-9, -, _ and ., and it does not start with - _ or .".into()) }
+}
+
+/// Says why a name that a plugin gives in `hello` cannot be its name. The name is `namespace.name`:
+/// the namespace says who made the plugin, so two authors do not clash.
+pub fn check_plugin_id(name: &str) -> Result<(), String> {
+    let part = |p: &str| !p.is_empty() && p.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-') && !p.starts_with('-');
+    match name.split_once('.') {
+        Some((namespace, short)) if part(namespace) && part(short) && name.len() <= 64 => Ok(()),
+        _ => Err(format!(
+            "the plugin calls itself \"{name}\", and a plugin name has the form namespace.name: a-z, 0-9 and - in each part, one dot between them"
+        )),
+    }
 }
 
 /// Says why a command cannot be used for a plugin.
@@ -82,7 +96,7 @@ pub fn check_url(url: &str) -> Result<(), String> {
         return Err("the URL has no host".into());
     }
     if uri.authority().is_some_and(|a| a.as_str().contains('@')) {
-        return Err("the URL has a user name or a password: use token_env for a token".into());
+        return Err("the URL has a user name or a password: give the token as a token".into());
     }
     match uri.scheme_str() {
         Some("wss") => Ok(()),
@@ -95,13 +109,4 @@ pub fn check_url(url: &str) -> Result<(), String> {
 /// Says if a word is the address of a WebSocket plugin, so a command that is one word long can be told apart.
 pub fn is_url(word: &str) -> bool {
     word.starts_with("ws://") || word.starts_with("wss://")
-}
-
-/// Says why the name of an environment variable cannot be used.
-pub fn check_token_env(name: &str) -> Result<(), String> {
-    if !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') && !name.starts_with(|c: char| c.is_ascii_digit()) {
-        Ok(())
-    } else {
-        Err("the name of an environment variable has letters, digits and _, and it does not start with a digit".into())
-    }
 }

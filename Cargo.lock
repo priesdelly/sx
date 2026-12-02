@@ -1734,6 +1734,7 @@ dependencies = [
  "flate2",
  "glob",
  "ratatui",
+ "ring",
  "rmp-serde",
  "rustls",
  "rustls-native-certs",

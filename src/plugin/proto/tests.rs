@@ -2,11 +2,22 @@ use super::{ErrorCode, Frame, HelloReply, HostItem, Reply, Request, decode, enco
 
 #[test]
 fn a_request_is_one_line_with_the_version_and_the_id() {
-    let line = encode(7, &Request::Hosts { hosts: vec![] });
-    assert_eq!(line, r#"{"v":1,"id":7,"type":"hosts","hosts":[]}"#);
+    let line = encode(7, &Request::Sync { fresh: false, hosts: vec![] });
+    assert_eq!(line, r#"{"v":1,"id":7,"type":"sync","fresh":false,"hosts":[]}"#);
     let one = HostItem { alias: "web1".into(), source: Some("config".into()), ..HostItem::default() };
-    assert_eq!(encode(8, &Request::Hosts { hosts: vec![one] }), r#"{"v":1,"id":8,"type":"hosts","hosts":[{"alias":"web1","source":"config"}]}"#);
-    let hello = encode(1, &Request::Hello { sx_version: "0.6.0".into(), protocols: vec![1], transports: vec!["stdio".into()], encodings: vec!["json".into(), "msgpack".into()] });
+    assert_eq!(
+        encode(8, &Request::Sync { fresh: false, hosts: vec![one] }),
+        r#"{"v":1,"id":8,"type":"sync","fresh":false,"hosts":[{"alias":"web1","source":"config"}]}"#
+    );
+    let hello = encode(
+        1,
+        &Request::Hello {
+            sx_version: "0.6.0".into(),
+            protocols: vec![1],
+            transports: vec!["stdio".into()],
+            encodings: vec!["json".into(), "msgpack".into()],
+        },
+    );
     assert_eq!(hello, r#"{"v":1,"id":1,"type":"hello","sx_version":"0.6.0","protocols":[1],"transports":["stdio"],"encodings":["json","msgpack"]}"#);
 }
 
@@ -30,12 +41,16 @@ fn a_reply_is_read_and_unknown_fields_are_ignored() {
 fn a_reply_that_is_not_valid_is_an_error() {
     assert!(decode(b"not json").is_err());
     assert!(decode(br#"{"v":1,"id":1,"type":"nonsense"}"#).is_err(), "an unknown type");
-    assert!(decode(br#"{"v":1,"type":"hosts","hosts":[]}"#).is_err(), "no id");
-    assert!(decode(br#"{"v":1,"id":1,"type":"hosts","hosts":[{"hostname":"x"}]}"#).is_err(), "a host needs an alias");
-    let plain = decode(br#"{"v":1,"id":1,"type":"hosts","hosts":[]}"#).unwrap();
-    assert_eq!(plain.body, Reply::Hosts { hosts: vec![], stop: false }, "stop is false when it is missing");
-    let stop = decode(br#"{"v":1,"id":1,"type":"hosts","hosts":[],"stop":true}"#).unwrap();
-    assert_eq!(stop.body, Reply::Hosts { hosts: vec![], stop: true });
+    assert!(decode(br#"{"v":1,"type":"sync","hosts":[]}"#).is_err(), "no id");
+    assert!(decode(br#"{"v":1,"id":1,"type":"sync","hosts":[{"hostname":"x"}]}"#).is_err(), "a host needs an alias");
+    let plain = decode(br#"{"v":1,"id":1,"type":"sync","hosts":[]}"#).unwrap();
+    assert_eq!(
+        plain.body,
+        Reply::Sync { hosts: Some(vec![]), stop: false, snippets: None, profiles: None, envs: None },
+        "stop is false when it is missing"
+    );
+    let stop = decode(br#"{"v":1,"id":1,"type":"sync","hosts":[],"stop":true}"#).unwrap();
+    assert_eq!(stop.body, Reply::Sync { hosts: Some(vec![]), stop: true, snippets: None, profiles: None, envs: None });
 }
 
 #[test]
@@ -86,7 +101,7 @@ fn every_message_in_the_guide_is_one_that_sx_reads_or_writes() {
     let messages = guide_messages();
     let json = |t: &str| serde_json::from_str::<serde_json::Value>(t).unwrap();
     assert!(!contains(&json(r#"{"a":1}"#), &json(r#"{"b":1}"#)) && !contains(&json(r#"{"a":1}"#), &json(r#"{"a":2}"#)), "the check can fail");
-    assert!(messages.len() >= 15, "the guide shows its messages: {}", messages.len());
+    assert!(messages.len() >= 10, "the guide shows its messages: {}", messages.len());
     for text in &messages {
         let shown: serde_json::Value = serde_json::from_str(text).unwrap_or_else(|e| panic!("not JSON: {e}\n{text}"));
         let as_request = serde_json::from_str::<Frame<Request>>(text).ok().map(|f| serde_json::to_value(f).unwrap());
@@ -114,7 +129,7 @@ fn every_message_in_the_guide_survives_messagepack() {
             checked += 1;
         }
     }
-    assert!(checked >= 15, "the guide shows its messages: {checked}");
+    assert!(checked >= 12, "the guide shows its messages: {checked}");
 }
 
 #[test]

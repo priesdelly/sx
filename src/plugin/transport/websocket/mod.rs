@@ -22,9 +22,9 @@ pub struct WebSocketTransport {
     /// The name of the plugin.
     pub name: String,
     pub url: String,
-    /// The name of the environment variable that holds the token. sx sends it as a bearer token in the
-    /// request that opens the connection.
-    pub token_env: Option<String>,
+    /// The token, opened from `config.toml`. sx sends it as a bearer token in the request that opens
+    /// the connection. A token that cannot be opened is an error.
+    pub token: Option<Result<String, String>>,
     /// The name that the user approved. A plugin that answers with another name is refused.
     pub expect_name: Option<String>,
     /// The `url` is the one that the user approved.
@@ -91,9 +91,10 @@ impl WebSocketTransport {
     fn connect(&self, deadline: Instant) -> Result<Socket, PluginError> {
         crate::plugin::spec::check_url(&self.url).map_err(PluginError::Connect)?;
         let mut request = self.url.as_str().into_client_request().map_err(|e| PluginError::Connect(e.to_string()))?;
-        if let Some(var) = &self.token_env {
-            let token = std::env::var(var).ok().filter(|t| !t.is_empty()).ok_or_else(|| PluginError::Connect(format!("the environment variable {var} has no token")))?;
-            let mut value = HeaderValue::from_str(&format!("Bearer {token}")).map_err(|_| PluginError::Connect(format!("the token in {var} is not valid in a header")))?;
+        if let Some(token) = &self.token {
+            let token = token.clone().map_err(PluginError::Connect)?;
+            let mut value =
+                HeaderValue::from_str(&format!("Bearer {token}")).map_err(|_| PluginError::Connect("the token is not valid in a header".into()))?;
             value.set_sensitive(true);
             request.headers_mut().insert("Authorization", value);
         }

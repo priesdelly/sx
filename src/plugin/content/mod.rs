@@ -94,24 +94,39 @@ pub fn size(items: &[SnippetItem]) -> usize {
 
 /// Asks the plugin for what it gives in `caps`. The plugin gets no approval check here, because the
 /// user needs the content to decide.
-pub fn fetch(spec: &PluginSpec, transport: &mut dyn Transport, caps: &[String]) -> Result<Content, String> {
-    let snippets = if caps.iter().any(|c| c == CAP) { fetch_snippets(spec, transport)? } else { Vec::new() };
-    let profiles = if caps.iter().any(|c| c == PROFILES_CAP) { fetch_profiles(spec, transport)? } else { Vec::new() };
-    let envs = if caps.iter().any(|c| c == ENVS_CAP) { fetch_envs(spec, transport)? } else { Vec::new() };
+pub fn fetch(spec: &PluginSpec, transport: &mut dyn Transport, caps: &[String], fresh: bool) -> Result<Content, String> {
+    let run = transport.exchange(&[Request::Sync { fresh, hosts: Vec::new() }], spec.timeout()).map_err(|e| e.to_string())?;
+    match run.replies.into_iter().next() {
+        Some(Reply::Sync { snippets, profiles, envs, .. }) => check(&run.hello.caps, caps, snippets, profiles, envs),
+        Some(Reply::Error { code, message }) => Err(format!("the plugin refused: {} ({message})", code.as_str())),
+        _ => Err("the plugin did not answer the sync request".into()),
+    }
+}
+
+/// Takes the parts of a `sync` reply that the user approved (`caps`), and checks them. `offered` is
+/// what the plugin said in its hello.
+pub fn check(
+    offered: &[String],
+    caps: &[String],
+    snippets: Option<Vec<SnippetItem>>,
+    profiles: Option<Vec<ProfileItem>>,
+    envs: Option<Vec<EnvItem>>,
+) -> Result<Content, String> {
+    let offers = |cap: &str| offered.iter().any(|c| c == cap);
+    let wants = |cap: &str| caps.iter().any(|c| c == cap);
+    for (cap, what) in [(CAP, "snippets"), (PROFILES_CAP, "profiles"), (ENVS_CAP, "envs")] {
+        if wants(cap) && !offers(cap) {
+            return Err(format!("the plugin does not offer {what}"));
+        }
+    }
+    let snippets = if wants(CAP) { check_snippets(snippets.unwrap_or_default())? } else { Vec::new() };
+    let profiles = if wants(PROFILES_CAP) { check_profiles(profiles.unwrap_or_default())? } else { Vec::new() };
+    let envs = if wants(ENVS_CAP) { check_envs(envs.unwrap_or_default())? } else { Vec::new() };
     Ok(Content { snippets, profiles, envs })
 }
 
 /// Every name must be valid and appear once, and the lists and the texts must be short.
-fn fetch_envs(spec: &PluginSpec, transport: &mut dyn Transport) -> Result<Vec<EnvItem>, String> {
-    let run = transport.exchange(&[Request::Envs {}], spec.timeout()).map_err(|e| e.to_string())?;
-    if !run.hello.caps.iter().any(|c| c == ENVS_CAP) {
-        return Err("the plugin does not offer envs".into());
-    }
-    let items = match run.replies.into_iter().next() {
-        Some(Reply::Envs { envs }) => envs,
-        Some(Reply::Error { code, message }) => return Err(format!("the plugin refused: {} ({message})", code.as_str())),
-        _ => return Err("the plugin did not answer the envs request".into()),
-    };
+fn check_envs(items: Vec<EnvItem>) -> Result<Vec<EnvItem>, String> {
     if items.len() > MAX_ENVS {
         return Err(format!("the plugin gave {} environments, the most is {MAX_ENVS}", items.len()));
     }
@@ -154,16 +169,7 @@ fn valid_ref(name: &str) -> bool {
 }
 
 /// Every name must be valid and appear once, and so must the names in a profile.
-fn fetch_profiles(spec: &PluginSpec, transport: &mut dyn Transport) -> Result<Vec<ProfileItem>, String> {
-    let run = transport.exchange(&[Request::Profiles {}], spec.timeout()).map_err(|e| e.to_string())?;
-    if !run.hello.caps.iter().any(|c| c == PROFILES_CAP) {
-        return Err("the plugin does not offer profiles".into());
-    }
-    let items = match run.replies.into_iter().next() {
-        Some(Reply::Profiles { profiles }) => profiles,
-        Some(Reply::Error { code, message }) => return Err(format!("the plugin refused: {} ({message})", code.as_str())),
-        _ => return Err("the plugin did not answer the profiles request".into()),
-    };
+fn check_profiles(items: Vec<ProfileItem>) -> Result<Vec<ProfileItem>, String> {
     if items.len() > MAX_PROFILES {
         return Err(format!("the plugin gave {} profiles, the most is {MAX_PROFILES}", items.len()));
     }
@@ -206,16 +212,7 @@ pub fn profiles(dir: &Path) -> BTreeMap<String, crate::config::Profile> {
 }
 
 /// Every name must be valid and appear once.
-fn fetch_snippets(spec: &PluginSpec, transport: &mut dyn Transport) -> Result<Vec<SnippetItem>, String> {
-    let run = transport.exchange(&[Request::Snippets {}], spec.timeout()).map_err(|e| e.to_string())?;
-    if !run.hello.caps.iter().any(|c| c == CAP) {
-        return Err("the plugin does not offer snippets".into());
-    }
-    let items = match run.replies.into_iter().next() {
-        Some(Reply::Snippets { snippets }) => snippets,
-        Some(Reply::Error { code, message }) => return Err(format!("the plugin refused: {} ({message})", code.as_str())),
-        _ => return Err("the plugin did not answer the snippets request".into()),
-    };
+fn check_snippets(items: Vec<SnippetItem>) -> Result<Vec<SnippetItem>, String> {
     if items.len() > MAX_SNIPPETS {
         return Err(format!("the plugin gave {} snippets, the most is {MAX_SNIPPETS}", items.len()));
     }
@@ -297,32 +294,31 @@ pub struct Found {
     pub changed: bool,
 }
 
-/// Asks every plugin that is on with `snippets` approved, and marks the ones whose text changed.
-pub fn refresh(cfg: &Config, dir: &Path) -> Vec<(String, Result<Found, String>)> {
-    refresh_with(cfg, dir, &mut |name, spec| super::transport_for(name, spec, dir))
+/// What a plugin gave, compared with what the user approved.
+pub fn found(content: &Content, spec: &PluginSpec) -> Found {
+    Found {
+        count: content.snippets.len(),
+        profiles: content.profiles.len(),
+        envs: content.envs.len(),
+        bytes: size(&content.snippets),
+        changed: hash(content) != spec.approved_hash,
+    }
 }
 
-pub fn refresh_with(cfg: &Config, dir: &Path, make: &mut dyn FnMut(&str, &PluginSpec) -> Box<dyn Transport>) -> Vec<(String, Result<Found, String>)> {
+/// Marks the plugins whose content differs from the approved one, and drops the entry of a plugin that
+/// is not on any more. The hosts refresh calls it with what the plugins answered.
+pub fn mark_changed(cfg: &Config, dir: &Path, results: &[(String, Result<Found, String>)]) {
     let mut cache = load(dir);
-    let mut out = Vec::new();
-    for (name, spec) in super::ordered(cfg) {
-        if !spec.enabled || !gives_content(&spec.caps) {
-            continue;
+    let before = cache.clone();
+    for (name, result) in results {
+        if let (Ok(f), Some(entry)) = (result, cache.get_mut(name)) {
+            entry.changed = f.changed;
         }
-        let result = fetch(spec, &mut *make(name, spec), &spec.caps).map(|content| {
-            let changed = hash(&content) != spec.approved_hash;
-            if let Some(entry) = cache.get_mut(name) {
-                entry.changed = changed;
-            }
-            Found { count: content.snippets.len(), profiles: content.profiles.len(), envs: content.envs.len(), bytes: size(&content.snippets), changed }
-        });
-        out.push((name.to_string(), result));
     }
-    // A plugin that was asked and gave the approved text is not changed, and an entry of a plugin
-    // that is not on any more is gone.
     cache.retain(|name, _| cfg.plugins.get(name).is_some_and(|s| s.enabled));
-    let _ = save(dir, &cache);
-    out
+    if cache != before {
+        let _ = save(dir, &cache);
+    }
 }
 
 #[cfg(test)]

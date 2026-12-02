@@ -39,15 +39,14 @@ const PORT = Number(process.env["PORT"] ?? "8765");
 function answer(msg: Request): object {
   switch (msg.type) {
     case "hello":
-      return { type: "hello", protocol: 1, name: "example", version: "1.0.0", caps: ["hosts", "snippets"], transports: ["websocket"] };
-    case "hosts": {
+      return { type: "hello", protocol: 1, name: "example.node-websocket", version: "1.0.0", caps: ["hosts", "snippets"], transports: ["websocket"] };
+    case "sync": {
       // sx sends the list as it is. The plugin answers with the list it wants,
-      // so it sends back every host it got, and adds its own.
+      // so it sends back every host it got, and adds its own. It answers with its
+      // snippets in the same message.
       const hosts = (msg.hosts ?? []).filter((h) => h.alias !== HOST.alias);
-      return { type: "hosts", hosts: [...hosts, HOST] };
+      return { type: "sync", hosts: [...hosts, HOST], snippets: [SNIPPET] };
     }
-    case "snippets":
-      return { type: "snippets", snippets: [SNIPPET] };
     default:
       return { type: "error", code: "unsupported", message: "unknown request" };
   }

@@ -39,10 +39,10 @@ Usage:
                                                               --presets adds the presets that are missing, switched off, and updates the older ones
   sx --dry-run [ssh args] <host>                              print the ssh command instead of running it
   sx plugin list                                              show the plugins and if they are on
-  sx plugin add <name> -- <command> [args]                    save a plugin, it is off until you enable it
-  sx plugin add <name> --url <url> [--token-env <variable>]   save a plugin that is a server at a URL
-  sx plugin enable <name> [--yes]                             start it once, show what it can do, and turn it on if you agree
-  sx plugin disable <name>                                    turn it off and forget what you approved
+  sx plugin add [--yes] [--name <name>] -- <command> [args]   start a plugin, show what it offers and save it if you agree
+  sx plugin add [--yes] [--name <name>] --url <url> [--token <token>]  start a plugin that is a server at a URL, show what it offers and save it if you agree
+  sx plugin enable <name> [--yes]                             turn on a saved plugin that is off, after you read what it offers
+  sx plugin disable <name>                                    turn a plugin off and forget what you approved
   sx plugin remove <name>                                     delete the saved plugin
   sx plugin status [name]                                     start the plugin and show what it offers
   sx plugin refresh                                           ask the plugins for the host list now

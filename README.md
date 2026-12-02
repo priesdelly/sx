@@ -123,8 +123,8 @@ invert_scroll = true
 ### Hosts page
 
 The Hosts page lists the servers you can connect to.
-It reads them from `~/.ssh/config` and `~/.ssh/known_hosts`, and from the plugins that are on.
-The `source` column shows which one a host came from, and for a plugin host it shows the name of the plugin.
+It reads them from `~/.ssh/config`, `~/.ssh/known_hosts` and the hosts you used before, and from the plugins that are on.
+The `source` column shows which one a host came from, and for a plugin host it shows a `⊕` mark and the name of the plugin.
 
 Type to filter the list, and press `Enter` to connect to the selected host.
 Type `user@web` to filter on `web` and connect as `user`.
@@ -215,8 +215,11 @@ The detail box under the list shows what the plugin gave at the last refresh.
   `y` allows it, `Up` and `Down` scroll the text, and any other key cancels.
   On a changed plugin, `Space` shows the new content for you to approve.
 - `Shift-Up` and `Shift-Down` move the plugin in the order.
-- `Ctrl-N` adds a plugin: type its name, then its command, separated by spaces.
-  The plugin is off until you turn it on.
+- `Ctrl-N` opens a form to add a plugin.
+  Choose how sx reaches it (a command or a WebSocket URL), type the command or the URL, and for a URL the token, if the server needs one.
+  The form hides the token as you type it.
+  `Enter` starts the plugin and shows what it can do. `y` saves it as on, under the name that it gives, and any other key cancels.
+  `Tab` moves between the fields.
   For an argument with a space in it, use `sx plugin add`.
 - `Ctrl-D` removes the plugin.
 - `Ctrl-R` asks the plugins that are on for their hosts and their content now.
@@ -501,9 +504,9 @@ The command can also run the program on another machine, for example `ssh box my
 [docs/plugins.md](docs/plugins.md) is the guide for people who write a plugin.
 
 ```sh
-sx plugin add <name> -- <command> [args]   # save a plugin, it is off
-sx plugin add <name> --url <url> [--token-env <variable>]  # save a plugin that is a server at a URL
-sx plugin enable <name>                    # start it once, show what it can do, and turn it on if you agree
+sx plugin add -- <command> [args]         # start a plugin, show what it offers, and save it as on if you agree
+sx plugin add --url <url> [--token <token>]  # start a plugin that is a server at a URL, show what it offers, and save it as on if you agree
+sx plugin enable <name>                    # turn on a saved plugin that is off, after you read what it offers
 sx plugin status [name]                    # start it and show what it offers
 sx plugin refresh                          # ask the plugins for the host list now
 sx plugin move <name> <first|last|up|down> # change the order in which the plugins run
@@ -512,6 +515,11 @@ sx plugin disable <name>                   # turn it off and forget what you app
 sx plugin remove <name>                    # delete it
 ```
 
+A plugin has a name of the form `namespace.name`, and the plugin gives it.
+The namespace says who made the plugin, so two plugins do not clash.
+`sx plugin add` saves the plugin under that name, and `--name` chooses another one.
+It starts the plugin and shows what it offers, and it saves the plugin only when you agree.
+
 `init` writes a small example project and says how to add it.
 The Python example is a uv project, and the Node example is a TypeScript project.
 Both add a host and a snippet.
@@ -519,8 +527,8 @@ The second word is the transport, and the default is `stdio`.
 With `websocket`, the example is a server, and `init` says how to start it and which URL to add.
 The examples are in `examples/plugins/<language>/<transport>/`.
 The Plugins page of the TUI does the same.
-A plugin is off until you turn it on.
-`enable` asks you first, and `--yes` skips the question.
+`add` and `enable` ask you first, and `--yes` skips the question.
+A plugin that you turn off is off until you turn it on again.
 sx uses only what you approved.
 If a plugin offers more later, sx ignores it until you enable the plugin again.
 sx also remembers the name that the plugin gave when you approved it.
@@ -587,7 +595,7 @@ A plugin can have 100 environments, and an environment can have 200 patterns, fe
 ### Hosts from a plugin
 
 A plugin can change the host list.
-sx reads the hosts from `~/.ssh/config` and `~/.ssh/known_hosts`.
+sx builds the list from `~/.ssh/config`, `~/.ssh/known_hosts` and the hosts you used before.
 Then it sends the list to each plugin that is on, one after the other.
 A plugin answers with the list it wants.
 It can add hosts, remove them, change them and put them in another order.
@@ -597,12 +605,13 @@ A plugin can also end the chain, and then the plugins after it are not asked.
 When you enable a plugin, sx says that it can read and change your host list.
 A plugin sees the name, the host name, the user and the port of every host.
 
-sx asks the plugins when the TUI starts, and when you run `sx plugin refresh`.
-It saves what they changed in the `plugins` folder of the config directory.
-The TUI shows the saved list at once and updates it when the plugins answer.
-Shell completion and `sx <host>` use the saved list too.
-If a plugin fails, sx skips it for that run.
-It then keeps the list that it saved before, so a failing plugin does not remove hosts.
+sx keeps no copy of the host list.
+It asks the plugins each time it needs the list: when the TUI starts, when you connect to a host that a plugin gave, and for shell completion.
+The TUI shows your own hosts first, and the list that the plugins made when they answer.
+It asks each plugin once, and the one answer holds the hosts and the content.
+A plugin that is slow keeps its own cache.
+`Ctrl-R` and `sx plugin refresh` tell the plugins to skip that cache.
+If a plugin fails, sx skips it for that run, and its changes to the list are not there.
 
 A host from a plugin connects like any other host.
 sx gives ssh the host name, the user and the port that the plugin set.
@@ -644,7 +653,10 @@ Only an answer that refuses the connection stops it.
 
 A plugin can also be a WebSocket server that is already running.
 sx starts nothing for it.
-Add it with `--url`, and give the name of an environment variable if the server needs a token.
+Add it with `--url`, and give the token with `--token` if the server needs one.
+In the TUI form you type the token in a field.
+sx saves that token in `config.toml` in a sealed form, with a random key that it makes in `plugins/secret.key`.
+The key is on the same disk, so this keeps the token out of plain text and does not stop someone who can read both files.
 sx sends the token as a bearer token when it connects.
 An address that starts with `wss://` works for any host, and `ws://` works for this machine only.
 You approve the address when you enable the plugin, and a plugin whose address changed is not used until you enable it again.

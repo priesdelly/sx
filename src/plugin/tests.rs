@@ -95,9 +95,20 @@ fn mock_child() {
                 let leak = if std::env::var("CARGO_MANIFEST_DIR").is_ok() { "leak" } else { "clean" };
                 hello(id, 1, &name, leak);
             }
+            ("hello", "namespaced") => hello(id, 1, "test.mock", "0.1.0"),
             ("hello", _) => hello(id, 1, "mock", "0.1.0"),
-            ("hosts", "hosts_error") => reply(id, json!({"type": "error", "code": "unsupported", "message": "no hosts"})),
-            ("hosts", mode) => {
+            ("sync", "msgpack_huge") => {
+                // A length that is over the limit.
+                let mut out = std::io::stdout().lock();
+                let _ = out.write_all(&u32::MAX.to_be_bytes());
+                let _ = out.flush();
+            }
+            ("sync", "hosts_error" | "envs_error" | "profiles_error" | "snippets_error") => {
+                reply(id, json!({"type": "error", "code": "internal", "message": format!("no {}", mode.trim_end_matches("_error"))}));
+            }
+            ("sync", mode) => {
+                // `fresh` is kept in the content of the snippet `fresh` in the mode `show_fresh`.
+                let fresh = msg["fresh"].as_bool().unwrap_or(false);
                 // The plugin gets the list and answers with the list it wants.
                 let mut list: Vec<Value> = msg["hosts"].as_array().cloned().unwrap_or_default();
                 let mut stop = false;
@@ -116,7 +127,43 @@ fn mock_child() {
                     }
                     _ => list.push(json!({"alias": "web1", "hostname": "10.0.0.1", "user": "deploy", "port": 2222, "tags": ["prod"], "meta": {"region": "eu"}})),
                 }
-                reply(id, json!({"type": "hosts", "hosts": list, "stop": stop}));
+                let envs = match mode {
+                    "bad_env" => json!([{"name": "a b"}]),
+                    "env_twice" => json!([{"name": "prod"}, {"name": "prod"}]),
+                    "env_long" => json!([{"name": "prod", "guard": ["x".repeat(300)]}]),
+                    "env_changed" => json!([{"name": "prod", "color": "red", "patterns": ["web*"], "features": ["badge"], "guard": []}]),
+                    _ => json!([{"name": "prod", "label": "PROD", "color": "red", "patterns": ["web*"], "features": ["badge", "title", "confirm", "guard"], "guard": ["rm -r*"]}]),
+                };
+                let profiles = match mode {
+                    "bad_profile" => json!([{"name": "ops", "snippets": ["a b"]}]),
+                    "profile_twice" => json!([{"name": "ops"}, {"name": "ops"}]),
+                    "profile_changed" => json!([{"name": "ops", "snippets": ["aliases", "extra"], "prompt": "fino"}]),
+                    _ => json!([{"name": "ops", "snippets": ["aliases", "basics.vim"], "prompt": "fino", "themes": ["night.prompt"], "title": false}]),
+                };
+                let snippets = match mode {
+                    "persistent" | "persistent_once" | "persistent_hang" | "persistent_msgpack" => {
+                        // The content tells which process answered and how many requests it has served.
+                        served += 1;
+                        if mode == "persistent_hang" && served > 1 {
+                            std::thread::sleep(Duration::from_secs(30));
+                        }
+                        json!([{"name": "pid", "content": format!("{}:{served}", std::process::id())}])
+                    }
+                    "bad_name" => json!([{"name": "../x", "content": "echo hi\n"}]),
+                    "twice" => json!([{"name": "a", "content": ""}, {"name": "a", "content": ""}]),
+                    "big" => json!([{"name": "big", "content": "#".repeat(9 * 1024)}]),
+                    "changed" => json!([{"name": "aliases", "content": "alias ll='ls -la'\n"}]),
+                    "show_fresh" => {
+                        json!([{"name": "fresh", "content": format!("fresh={fresh}\n")}])
+                    }
+                    _ => {
+                        json!([{"name": "aliases", "content": "alias ll='ls -l'\n"}, {"name": "basics.vim", "content": "set number\n"}])
+                    }
+                };
+                reply(id, json!({"type": "sync", "hosts": list, "stop": stop, "snippets": snippets, "profiles": profiles, "envs": envs}));
+                if mode == "persistent_once" {
+                    std::process::exit(0);
+                }
             }
             ("before_connect", "hook_error") => reply(id, json!({"type": "error", "code": "internal", "message": "no hook"})),
             ("before_connect", mode) => {
@@ -129,55 +176,6 @@ fn mock_child() {
                 reply(id, json!({"type": "before_connect", "action": action, "reason": reason, "ssh_args": args}));
             }
             ("after_disconnect", _) => reply(id, json!({"type": "after_disconnect"})),
-            ("envs", "envs_error") => reply(id, json!({"type": "error", "code": "internal", "message": "no envs"})),
-            ("envs", mode) => {
-                let list = match mode {
-                    "bad_env" => json!([{"name": "a b"}]),
-                    "env_twice" => json!([{"name": "prod"}, {"name": "prod"}]),
-                    "env_long" => json!([{"name": "prod", "guard": ["x".repeat(300)]}]),
-                    "env_changed" => json!([{"name": "prod", "color": "red", "patterns": ["web*"], "features": ["badge"], "guard": []}]),
-                    _ => json!([{"name": "prod", "label": "PROD", "color": "red", "patterns": ["web*"], "features": ["badge", "title", "confirm", "guard"], "guard": ["rm -r*"]}]),
-                };
-                reply(id, json!({"type": "envs", "envs": list}));
-            }
-            ("profiles", "profiles_error") => reply(id, json!({"type": "error", "code": "internal", "message": "no profiles"})),
-            ("profiles", mode) => {
-                let list = match mode {
-                    "bad_profile" => json!([{"name": "ops", "snippets": ["a b"]}]),
-                    "profile_twice" => json!([{"name": "ops"}, {"name": "ops"}]),
-                    "profile_changed" => json!([{"name": "ops", "snippets": ["aliases", "extra"], "prompt": "fino"}]),
-                    _ => json!([{"name": "ops", "snippets": ["aliases", "basics.vim"], "prompt": "fino", "themes": ["night.prompt"], "title": false}]),
-                };
-                reply(id, json!({"type": "profiles", "profiles": list}));
-            }
-            ("snippets", "msgpack_huge") => {
-                // A length that is over the limit.
-                let mut out = std::io::stdout().lock();
-                let _ = out.write_all(&u32::MAX.to_be_bytes());
-                let _ = out.flush();
-            }
-            ("snippets", "persistent" | "persistent_once" | "persistent_hang" | "persistent_msgpack") => {
-                // The content tells which process answered and how many requests it has served.
-                served += 1;
-                if mode == "persistent_hang" && served > 1 {
-                    std::thread::sleep(Duration::from_secs(30));
-                }
-                reply(id, json!({"type": "snippets", "snippets": [{"name": "pid", "content": format!("{}:{served}", std::process::id())}]}));
-                if mode == "persistent_once" {
-                    std::process::exit(0);
-                }
-            }
-            ("snippets", "snippets_error") => reply(id, json!({"type": "error", "code": "internal", "message": "no snippets"})),
-            ("snippets", mode) => {
-                let list = match mode {
-                    "bad_name" => json!([{"name": "../x", "content": "echo hi\n"}]),
-                    "twice" => json!([{"name": "a", "content": ""}, {"name": "a", "content": ""}]),
-                    "big" => json!([{"name": "big", "content": "#".repeat(9 * 1024)}]),
-                    "changed" => json!([{"name": "aliases", "content": "alias ll='ls -la'\n"}]),
-                    _ => json!([{"name": "aliases", "content": "alias ll='ls -l'\n"}, {"name": "basics.vim", "content": "set number\n"}]),
-                };
-                reply(id, json!({"type": "snippets", "snippets": list}));
-            }
             _ => reply(id, json!({"type": "error", "code": "unsupported", "message": "unknown request"})),
         }
     }

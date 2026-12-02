@@ -1,8 +1,8 @@
 use super::{Place, add, add_url, approve, disable, move_plugin, quote_all, remove, review, show, status};
-use crate::plugin::proto::HelloReply;
+use crate::config::Config;
+use crate::plugin::proto::{HelloReply, Reply};
 use crate::plugin::transport::{Exchange, PluginError, Transport};
 use crate::plugin::trust::{Approval, approval};
-use crate::config::Config;
 use std::time::Duration;
 
 struct Fake(Result<Exchange, PluginError>);
@@ -14,8 +14,15 @@ impl Transport for Fake {
 }
 
 fn answers(caps: &[&str]) -> Fake {
-    let hello = HelloReply { protocol: 1, name: "inv".into(), version: "1.2".into(), caps: caps.iter().map(|s| s.to_string()).collect(), transports: vec![], encoding: None };
-    Fake(Ok(Exchange { hello, replies: vec![] }))
+    let hello = HelloReply {
+        protocol: 1,
+        name: "inv".into(),
+        version: "1.2".into(),
+        caps: caps.iter().map(|s| s.to_string()).collect(),
+        transports: vec![],
+        encoding: None,
+    };
+    Fake(Ok(Exchange { hello, replies: vec![Reply::Sync { hosts: None, stop: false, snippets: None, profiles: None, envs: None }] }))
 }
 
 fn cmd(parts: &[&str]) -> Vec<String> {
@@ -60,8 +67,14 @@ fn review_shows_what_the_plugin_offers_and_what_sx_ignores() {
     let r = review(&cfg, "inv", &mut answers(&["hosts", "teleport"])).unwrap();
     assert_eq!((r.grant.as_slice(), r.ignored.as_slice()), (["hosts".to_string()].as_slice(), ["teleport".to_string()].as_slice()));
     let text = show(&r);
-    assert!(text.contains("inv 1.2") && text.contains("hosts: read your host list") && text.contains("and change it") && text.contains("ignored: teleport"), "{text}");
+    assert!(
+        text.contains("inv 1.2") && text.contains("read your host list") && text.contains("and change it") && text.contains("ignored: teleport"),
+        "{text}"
+    );
     assert!(text.contains("ssh box inv"));
+    assert!(!text.contains("hosts: read") && !text.contains("content hash"), "no name of the capability and no hash: {text}");
+    assert!(text.contains("\n  - read your host list"), "a bullet for each permission: {text}");
+    assert!(text.contains("\n\nPermissions:\n") && text.contains("\n\nNot supported"), "a blank line between the blocks: {text}");
 }
 
 #[test]
@@ -181,7 +194,7 @@ fn approve_remembers_the_name_the_plugin_gave() {
 fn a_plugin_that_stays_running_says_so_in_the_review_and_is_kept_only_when_approved() {
     let mut cfg = with_plugin();
     let r = review(&cfg, "inv", &mut answers(&["hosts", "session.persistent"])).unwrap();
-    assert!(show(&r).contains("session.persistent: keep running"), "{}", show(&r));
+    assert!(show(&r).contains("keep running while sx runs"), "{}", show(&r));
     let dir = std::path::Path::new("home");
     let before = crate::plugin::stdio_transport("inv", &cfg.plugins["inv"], dir, false);
     assert!(!before.keep && before.expect_name.is_none(), "an off plugin is not kept and not checked");
@@ -198,17 +211,15 @@ fn a_plugin_that_stays_running_says_so_in_the_review_and_is_kept_only_when_appro
 #[test]
 fn add_url_saves_a_plugin_at_a_url_that_is_off_and_refuses_a_bad_one() {
     let mut cfg = Config::default();
-    add_url(&mut cfg, "remote", "wss://plugins.example.com/sx", Some("PLUGIN_TOKEN")).unwrap();
+    add_url(&mut cfg, "remote", "wss://plugins.example.com/sx").unwrap();
     let spec = &cfg.plugins["remote"];
     assert_eq!(spec.url.as_deref(), Some("wss://plugins.example.com/sx"));
-    assert_eq!(spec.token_env.as_deref(), Some("PLUGIN_TOKEN"));
     assert!(spec.command.is_empty() && !spec.enabled);
     assert_eq!(super::target(spec), "wss://plugins.example.com/sx");
     assert_eq!(super::target_label(spec), "url");
-    assert!(add_url(&mut cfg, "remote", "wss://x.example.com", None).unwrap_err().contains("exists"));
-    assert!(add_url(&mut cfg, "plain", "ws://plugins.example.com", None).is_err());
-    assert!(add_url(&mut cfg, "Bad Name", "wss://x.example.com", None).is_err());
-    assert!(add_url(&mut cfg, "tok", "wss://x.example.com", Some("A-B")).is_err());
+    assert!(add_url(&mut cfg, "remote", "wss://x.example.com").unwrap_err().contains("exists"));
+    assert!(add_url(&mut cfg, "plain", "ws://plugins.example.com").is_err());
+    assert!(add_url(&mut cfg, "Bad Name", "wss://x.example.com").is_err());
     assert_eq!(cfg.plugins.len(), 1);
     assert_eq!(names(&cfg), ["remote"]);
     let saved = toml::to_string(&cfg).unwrap();
@@ -220,10 +231,10 @@ fn add_url_saves_a_plugin_at_a_url_that_is_off_and_refuses_a_bad_one() {
 #[test]
 fn a_url_is_shown_in_the_review_and_approved_with_the_plugin() {
     let mut cfg = Config::default();
-    add_url(&mut cfg, "remote", "wss://plugins.example.com/sx", None).unwrap();
+    add_url(&mut cfg, "remote", "wss://plugins.example.com/sx").unwrap();
     let r = review(&cfg, "remote", &mut answers(&["hosts"])).unwrap();
     let text = show(&r);
-    assert!(text.contains("url: wss://plugins.example.com/sx") && !text.contains("command:"), "{text}");
+    assert!(text.contains("Url: wss://plugins.example.com/sx") && !text.contains("Command:"), "{text}");
     approve(&mut cfg, &r).unwrap();
     assert_eq!(cfg.plugins["remote"].approved_url, "wss://plugins.example.com/sx");
     disable(&mut cfg, "remote").unwrap();
@@ -233,7 +244,7 @@ fn a_url_is_shown_in_the_review_and_approved_with_the_plugin() {
 #[test]
 fn a_url_that_changed_after_the_approval_is_not_used_until_it_is_approved_again() {
     let mut cfg = Config::default();
-    add_url(&mut cfg, "remote", "wss://plugins.example.com/sx", None).unwrap();
+    add_url(&mut cfg, "remote", "wss://plugins.example.com/sx").unwrap();
     let r = review(&cfg, "remote", &mut answers(&["hosts"])).unwrap();
     approve(&mut cfg, &r).unwrap();
     let dir = std::path::Path::new("home");
@@ -244,4 +255,31 @@ fn a_url_that_changed_after_the_approval_is_not_used_until_it_is_approved_again(
     assert!(matches!(changed.exchange(&[], Duration::from_millis(100)), Err(PluginError::Changed(m)) if m.contains("sx plugin enable remote")));
     let mut again = crate::plugin::review_transport("remote", &cfg.plugins["remote"], dir);
     assert!(!matches!(again.exchange(&[], Duration::from_millis(100)), Err(PluginError::Changed(_))), "the review always tries the new url");
+}
+
+fn named(name: &str) -> Fake {
+    let hello = HelloReply { protocol: 1, name: name.into(), version: "1.0".into(), caps: vec!["hosts".into()], transports: vec![], encoding: None };
+    Fake(Ok(Exchange { hello, replies: vec![Reply::Sync { hosts: None, stop: false, snippets: None, profiles: None, envs: None }] }))
+}
+
+#[test]
+fn a_new_plugin_is_saved_on_under_the_name_it_gives() {
+    let spec = crate::plugin::spec::PluginSpec { command: cmd(&["tool", "--x"]), ..Default::default() };
+    let r = super::review_new(&spec, &mut named("acme.inventory")).unwrap();
+    assert_eq!(r.name, "acme.inventory");
+    let mut cfg = Config::default();
+    super::install(&mut cfg, &spec, &r).unwrap();
+    let saved = &cfg.plugins["acme.inventory"];
+    assert!(saved.enabled && saved.approved_name == "acme.inventory" && saved.command == ["tool", "--x"]);
+    assert_eq!(cfg.plugin_order, ["acme.inventory"]);
+    assert!(super::install(&mut cfg, &spec, &r).is_err(), "the name is taken");
+}
+
+#[test]
+fn a_plugin_name_without_a_namespace_is_refused() {
+    let spec = crate::plugin::spec::PluginSpec { command: cmd(&["tool"]), ..Default::default() };
+    for bad in ["inventory", "Acme.inventory", "a.b.c", ""] {
+        let e = super::review_new(&spec, &mut named(bad)).unwrap_err();
+        assert!(e.contains("namespace.name"), "{bad}: {e}");
+    }
 }

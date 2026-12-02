@@ -42,18 +42,17 @@ pub fn run() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let hosts = crate::plugin::hosts::load_with_plugins(config::home_dir().as_deref(), &cfg, &dir);
+    // The list shows at once, without the plugins. They answer in the background.
+    let hosts = crate::plugin::hosts::base_hosts(config::home_dir().as_deref(), &cfg);
     let mut app = App::new(dir.clone(), cfg.clone(), hosts);
     if cfg.plugins.values().any(|p| p.enabled) {
         // The plugins answer when they can. The list from their last answer is already shown.
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            let base = config::home_dir().map(|h| crate::ssh_config::load_hosts(&h)).unwrap_or_default();
-            let _ = tx.send(crate::plugin::hosts::refresh(&cfg, &dir, &base));
+            let _ = tx.send(crate::plugin::hosts::refresh(config::home_dir().as_deref(), &cfg, &dir, false).1);
         });
         app.plugin_rx = Some(rx);
     }
-    app.poll_plugin_content();
 
     let mut term = match enter(app.mouse) {
         Ok(t) => t,
@@ -79,7 +78,6 @@ pub(super) fn event_loop(term: &mut DefaultTerminal, app: &mut App) -> io::Resul
     let mut mouse_applied = app.mouse;
     while !app.quit {
         app.poll_plugins();
-        app.poll_plugin_content();
         term.draw(|f| app.draw(f))?;
         if event::poll(Duration::from_millis(250))? {
             app.on_event(event::read()?);

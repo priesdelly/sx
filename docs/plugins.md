@@ -100,7 +100,7 @@ The plugin answers with the same `id`.
   "id": 1,
   "type": "hello",
   "protocol": 1,
-  "name": "inventory",
+  "name": "acme.inventory",
   "version": "1.2.0",
   "caps": ["hosts"],
   "transports": ["stdio"]
@@ -109,6 +109,9 @@ The plugin answers with the same `id`.
 
 - `protocol` is the version that the plugin chose from `protocols`. If sx does not know it, the run stops.
 - `name` and `version` say what the plugin is.
+  The name has the form `namespace.name`, for example `acme.inventory`: the namespace says who made the plugin, so two authors do not clash.
+  Each part has `a-z`, `0-9` and `-`, and one dot is between them.
+  sx saves and shows the plugin under this name, and refuses a plugin that has no namespace.
 - `encoding` is the encoding of the messages after `hello`. It is optional, and the default is `json` (see [Encodings](#encodings)).
 - `caps` lists what the plugin can do.
   The user approves them.
@@ -120,15 +123,17 @@ A plugin may answer `hello` with an `error` message to refuse the run.
 Each request after `hello` gets one reply with the same `id`.
 A plugin must answer the request types it does not know with an `error` whose `code` is `unsupported`.
 
-### hosts
+### sync
 
-sx sends the host list as it is now:
+sx asks for everything that the plugin gives in one message.
+It sends the host list as it is now, and whether the user asked for new data:
 
 ```json
 {
   "v": 1,
   "id": 2,
-  "type": "hosts",
+  "type": "sync",
+  "fresh": false,
   "hosts": [
     {
       "alias": "web1",
@@ -145,13 +150,13 @@ sx sends the host list as it is now:
 }
 ```
 
-The plugin answers with the list it wants:
+The plugin answers with the list it wants, and with its snippets, profiles and environments:
 
 ```json
 {
   "v": 1,
   "id": 2,
-  "type": "hosts",
+  "type": "sync",
   "hosts": [
     {
       "alias": "web1",
@@ -167,119 +172,19 @@ The plugin answers with the list it wants:
       "alias": "cloud1",
       "hostname": "10.1.2.3"
     }
-  ]
-}
-```
-
-Only `alias` is required. The fields of a host are:
-
-| Field | Meaning |
-|---|---|
-| `alias` | The name that ssh gets. sx uses it to tell the hosts apart. |
-| `hostname`, `user`, `port` | Passed to ssh. |
-| `tags` | Words about the host, such as a role or a region. The search box of the Hosts page matches them. |
-| `meta` | Facts about the host, as text: a map from a key to a value. The search box matches the values. |
-| `source` | Where the host came from: `config`, `known_hosts` or the name of a plugin. sx sets it in what it sends. sx ignores it in what comes back. |
-
-The answer can have `"stop":true` next to `hosts`.
-sx then uses the list as the final one and does not ask the plugins after this one.
-
-### snippets
-
-sx asks for the snippets:
-
-```json
-{
-  "v": 1,
-  "id": 2,
-  "type": "snippets"
-}
-```
-
-The plugin answers with all of them:
-
-```json
-{
-  "v": 1,
-  "id": 2,
-  "type": "snippets",
+  ],
   "snippets": [
     {
       "name": "deploy-aliases",
       "content": "alias deploy='make deploy'\n"
-    },
-    {
-      "name": "theme.vim",
-      "content": "set number\n"
     }
-  ]
-}
-```
-
-| Field | Meaning |
-|---|---|
-| `name` | Letters, digits, `-`, `_` and `.`, and it does not start with `.`. The ending says the kind, as for a snippet of the user: `.vim`, `.tmux`, `.inputrc` and `.prompt`. Any other name is shell. |
-| `content` | The text. It can start with front matter, as a snippet of the user can. |
-
-### profiles
-
-sx asks for the profiles:
-
-```json
-{
-  "v": 1,
-  "id": 2,
-  "type": "profiles"
-}
-```
-
-The plugin answers with all of them:
-
-```json
-{
-  "v": 1,
-  "id": 2,
-  "type": "profiles",
+  ],
   "profiles": [
     {
       "name": "ops",
-      "snippets": ["deploy-aliases", "theme.vim"],
-      "prompt": "night.prompt",
-      "themes": [],
-      "title": true,
-      "marks": true
+      "snippets": ["deploy-aliases"]
     }
-  ]
-}
-```
-
-| Field | Meaning |
-|---|---|
-| `name` | The name of the profile, with the same characters as a snippet name. |
-| `snippets` | The snippets that the profile sends. A name with no `/` is a snippet of this plugin. `<plugin>/<name>` is a snippet of any plugin. A snippet of the user cannot be named here. |
-| `prompt` | The prompt. A name that ends in `.prompt` is a prompt snippet of this plugin. Any other name is a built-in theme. Leave it out to keep the prompt of the server. |
-| `themes` | The themes that `sx-theme` can switch to. The names work as in `prompt`. |
-| `title`, `marks` | Both are `true` when left out. |
-
-### envs
-
-sx asks for the environments:
-
-```json
-{
-  "v": 1,
-  "id": 2,
-  "type": "envs"
-}
-```
-
-The plugin answers with all of them:
-
-```json
-{
-  "v": 1,
-  "id": 2,
-  "type": "envs",
+  ],
   "envs": [
     {
       "name": "live",
@@ -292,6 +197,62 @@ The plugin answers with all of them:
   ]
 }
 ```
+
+A plugin that gives data from a server can read the server once for the whole answer, and keep the result in one cache.
+This is why sx asks for all the parts in one message.
+sx sends one `sync` request to each plugin, and uses every approved part of the answer.
+A plugin that gives both hosts and content gets one request, not two.
+
+- `fresh` is `true` when the user asked for new data: `Ctrl-R` on the Plugins page, or `sx plugin refresh`.
+  The plugin must then skip its cache and read its source again.
+  When `fresh` is `false` or left out, for example when the TUI starts or the user connects, the plugin may answer from its cache.
+  sx keeps no cache of the host list, so the plugin does the caching.
+  What the cache keeps, and for how long, is the choice of the plugin.
+- A part that the plugin leaves out is not given.
+  If `hosts` is left out, sx keeps the host list as it was. An empty list `[]` removes every host.
+  Snippets, profiles and environments that are left out count as none.
+- sx uses only the parts that the user approved (see [Trust and approval](#trust-and-approval)).
+  A part that the user did not approve is ignored.
+- The answer can have `"stop":true` next to `hosts`.
+  sx then uses the list as the final one and does not ask the plugins after this one for hosts.
+  It still asks them for their snippets, profiles and environments, and it sends them an empty `hosts` list.
+- If the snippets, the profiles or the environments are not valid, sx refuses all three and keeps what it saved before.
+  sx drops a host that is not valid, and keeps the others.
+
+### The hosts
+
+Only `alias` is required. The fields of a host are:
+
+| Field | Meaning |
+|---|---|
+| `alias` | The name that ssh gets. sx uses it to tell the hosts apart. |
+| `hostname`, `user`, `port` | Passed to ssh. |
+| `tags` | Words about the host, such as a role or a region. The search box of the Hosts page matches them. |
+| `meta` | Facts about the host, as text: a map from a key to a value. The search box matches the values. |
+| `source` | Where the host came from: `config`, `known_hosts`, `history` or the name of a plugin. sx sets it in what it sends. sx ignores it in what comes back. |
+
+### The snippets
+
+| Field | Meaning |
+|---|---|
+| `name` | Letters, digits, `-`, `_` and `.`, and it does not start with `.`. The ending says the kind, as for a snippet of the user: `.vim`, `.tmux`, `.inputrc` and `.prompt`. Any other name is shell. |
+| `content` | The text. It can start with front matter, as a snippet of the user can. |
+
+
+
+### The profiles
+
+| Field | Meaning |
+|---|---|
+| `name` | The name of the profile, with the same characters as a snippet name. |
+| `snippets` | The snippets that the profile sends. A name with no `/` is a snippet of this plugin. `<plugin>/<name>` is a snippet of any plugin. A snippet of the user cannot be named here. |
+| `prompt` | The prompt. A name that ends in `.prompt` is a prompt snippet of this plugin. Any other name is a built-in theme. Leave it out to keep the prompt of the server. |
+| `themes` | The themes that `sx-theme` can switch to. The names work as in `prompt`. |
+| `title`, `marks` | Both are `true` when left out. |
+
+
+
+### The environments
 
 | Field | Meaning |
 |---|---|
@@ -322,7 +283,7 @@ sx sends this before it starts ssh, when the plugin offers `hook.before_connect`
 
 `host` is the name of the host.
 The other fields are there when sx knows them.
-`env` is the name of the environment of the host, and `source` is `config`, `known_hosts` or the name of a plugin.
+`env` is the name of the environment of the host, and `source` is `config`, `known_hosts`, `history` or the name of a plugin.
 sx never sends the ssh arguments of the user.
 
 The plugin answers:
@@ -405,7 +366,7 @@ The user saves it in `config.toml` as a `[plugins.<name>]` table:
 |---|---|
 | `command` | The program and its arguments, as a list. |
 | `url` | The address of a plugin that is a WebSocket server. A plugin has a `command` or a `url`, and not both. |
-| `token_env` | With a `url`: the name of the environment variable that holds the token. |
+| `token` | With a `url`: the token, sealed by sx. `sx plugin add` and the TUI form write it. |
 | `enabled` | The plugin is used only when this is `true`. |
 | `caps` | The capabilities that the user approved. |
 | `approved_hash` | The hash of the content that the user approved. |
@@ -414,7 +375,8 @@ The user saves it in `config.toml` as a `[plugins.<name>]` table:
 | `timeout_ms` | The time for one request. The default is 5000, the least is 100 and the most is 120000. |
 | `pass_env` | Names of extra environment variables that the plugin may see. |
 
-A plugin name has 1 to 32 characters: `a-z`, `0-9`, `-` and `_`. It does not start with `-` or `_`.
+The name that sx uses for a plugin is the `name` from `hello`, in the form `namespace.name` (see [How sx talks to a plugin](#how-sx-talks-to-a-plugin)).
+Content of the plugin shows as `namespace.name/item`.
 
 sx uses only the capabilities that the plugin offers in `hello` and the user approved.
 If a plugin offers a new capability later, sx ignores it until the user approves it.
@@ -435,11 +397,11 @@ The user manages plugins with `sx plugin`:
 
 | Command | What it does |
 |---|---|
-| `sx plugin add <name> -- <command> [args]` | Saves the plugin. It is off. |
-| `sx plugin add <name> --url <url> [--token-env <variable>]` | Saves a plugin that is a WebSocket server. It is off. |
-| `sx plugin enable <name> [--yes]` | Starts the plugin and shows its name, its version, its capabilities and its snippets. It turns the plugin on when the user agrees. Run it again to approve snippets that changed. |
+| `sx plugin add [--yes] [--name <name>] -- <command> [args]` | Starts the plugin and shows its name, its version, its capabilities and its snippets. When the user agrees, sx saves the plugin as on, under the name that the plugin gave. `--name` chooses another name. |
+| `sx plugin add [--yes] [--name <name>] --url <url> [--token <token>]` | Starts a plugin that is a WebSocket server, shows what it offers, and saves it as on when the user agrees. `--token` gives the token that the server needs. |
+| `sx plugin enable <name> [--yes]` | Starts a saved plugin that is off, shows what it offers and turns it on when the user agrees. Run it again to approve snippets that changed. |
 | `sx plugin status [name]` | Starts the plugin and shows what it offers and which capabilities are approved. It shows the number of snippets, profiles and environments, the size of the snippets, and if they are the approved ones. It also shows the first lines of its stderr. |
-| `sx plugin refresh` | Runs the chain of the plugins and saves what they changed. It also asks the plugins for their snippets, profiles and environments and says if the content is not the approved content. |
+| `sx plugin refresh` | Asks the plugins now, with `fresh` set, and shows what each one did to the host list. It also checks their snippets, profiles and environments and says if the content is not the approved content. |
 | `sx plugin move <name> <first, last, up or down>` | Changes the place of the plugin in the chain. |
 | `sx plugin list` | Shows the saved plugins and if they are on, or if their content changed at the last refresh. |
 | `sx plugin disable <name>` | Turns the plugin off and forgets what the user approved. |
@@ -455,14 +417,21 @@ Give the full path of the interpreter, and the script as an argument.
 
 ## Providing hosts
 
-To work on the host list, offer `hosts` in `caps` and answer the `hosts` request.
+To work on the host list, offer `hosts` in `caps` and answer the `sync` request with `hosts`.
 The user must approve `hosts` when they enable the plugin.
 The user sees that the plugin can read and change the host list.
 
 ### The chain
 
-sx reads the hosts from `~/.ssh/config` and `~/.ssh/known_hosts`.
-Then it asks the plugins that are on, in the order that `sx plugin list` shows.
+sx first builds the list from every source: `~/.ssh/config` (`config`), `~/.ssh/known_hosts` (`known_hosts`), and the hosts that only the config of sx knows (`history`).
+A `history` host is one that the user connected to, or saved options for.
+Every host in the list has its `source`, so a plugin can tell them apart.
+The `source` is for the plugin to read.
+sx never reads it in the answer, because sx knows where each host came from.
+A host from a plugin has priority over the history.
+A host that the plugin adds, or a `history` host that the plugin sends back with other fields, is a host of that plugin, also after the user connects to it.
+A plugin that sends a `history` host back as it got it leaves it in the history.
+Then sx asks the plugins that are on, in the order that `sx plugin list` shows.
 Each plugin gets the list that the plugin before it made.
 The answer of a plugin is the whole list, so a plugin that wants to keep the hosts it got must send them back.
 A plugin that only adds a host sends back the list it got, and the new host at the end.
@@ -480,12 +449,12 @@ How sx reads the answer:
 - An empty answer removes every host.
 
 A plugin can end the chain with `"stop":true`.
-sx shows which plugin ended it in `sx plugin refresh` and in `sx plugin status`.
+The plugins after it are not asked for hosts, but they are still asked for their content.
+sx shows which plugin ended it in `sx plugin refresh` and on the Plugins page.
 
 If a plugin fails (it does not start, it is too slow, it sends something that is not valid, or it answers with an error),
 sx skips it, and the next plugin gets the list as it was.
-sx then does not save the result of that run.
-The list that was saved before stays, so a plugin that is down does not remove hosts.
+The hosts that this plugin would have added or removed are not in the list for that run.
 
 ### Connecting
 
@@ -513,16 +482,16 @@ It removes control characters and spaces at the ends, drops an empty tag, an emp
 The limits are 20 tags of 32 characters, and 20 meta entries with a key of 32 characters and a value of 200 characters.
 sx drops what is more than a limit, and the host stays.
 
-### The saved list
+### No saved list
 
-sx saves what the plugins changed in `plugins/hosts.json` in its config directory.
-It saves the hosts that were added, the fields that were changed, and the aliases that were removed.
-It does not save the whole list.
-When the user edits `~/.ssh/config`, the new hosts are there at once, and the plugins change them at the next refresh.
+sx keeps no copy of the host list.
+It asks the plugins each time it needs the list: when the TUI starts, when the user connects to a host that a plugin gave, and for shell completion.
+The TUI shows the hosts from `~/.ssh/config` and the history first, and then the list that the plugins made.
+A plugin that is slow must keep its own cache, and skip it when `fresh` is `true`.
 
 ## Providing snippets
 
-To give snippets, offer `snippets` in `caps` and answer the `snippets` request.
+To give snippets, offer `snippets` in `caps` and answer the `sync` request with `snippets`.
 The user must approve `snippets` when they enable the plugin.
 sx shows the user each snippet with its size, and the hash of all the text.
 
@@ -534,7 +503,7 @@ To change a snippet, the user copies it. The copy is a snippet of the user, and 
 
 sx keeps the approved snippets in `plugins/content.json` in its config directory.
 It does not ask the plugin when it connects, and it does not write to `snippets/`.
-The plugin is asked at `sx plugin enable` and at `sx plugin refresh`.
+The plugin is asked at `sx plugin enable`, and at every refresh: when the TUI starts, at `Ctrl-R` and at `sx plugin refresh`.
 If it then gives other text, sx keeps the approved text and marks the plugin as changed.
 The user reads the new text and approves it with `sx plugin enable`.
 A plugin that fails at a refresh does not change anything.
@@ -551,7 +520,7 @@ A profile that lists a snippet that is gone sends nothing for it.
 
 ## Providing profiles
 
-To give profiles, offer `profiles` in `caps` and answer the `profiles` request.
+To give profiles, offer `profiles` in `caps` and answer the `sync` request with `profiles`.
 The user must approve `profiles` when they enable the plugin.
 sx shows each profile with its prompt and the number of snippets.
 The profiles are part of the content hash, so a change to a profile needs a new approval.
@@ -566,7 +535,7 @@ sx refuses the whole answer when a name is not valid or when a profile name appe
 
 ## Providing environments
 
-To give environments, offer `envs` in `caps` and answer the `envs` request.
+To give environments, offer `envs` in `caps` and answer the `sync` request with `envs`.
 The user must approve `envs` when they enable the plugin.
 sx shows each environment with its features, and the commands it guards.
 The environments are part of the content hash, so a change to one needs a new approval.
@@ -630,7 +599,7 @@ It offers the capability `session.persistent` in `caps`:
   "id": 1,
   "type": "hello",
   "protocol": 1,
-  "name": "inventory",
+  "name": "acme.inventory",
   "version": "1.2.0",
   "caps": ["hosts", "session.persistent"],
   "transports": ["stdio"]
@@ -664,7 +633,7 @@ For `sx <host>`, the hook before ssh and the hook after it use the same process,
 A plugin can be a WebSocket server instead of a command.
 sx starts nothing: the user, or a service manager, keeps the server running.
 This suits a plugin that is slow to start, or one that serves many users.
-The user adds it with `sx plugin add <name> --url <url>`.
+The user adds it with `sx plugin add --url <url>`.
 
 - Each message is one text frame, with the same JSON as a line on stdio.
   A frame that is not text is an error, and a message can have 4 MiB at most.
@@ -674,10 +643,12 @@ The user adds it with `sx plugin add <name> --url <url>`.
 - `wss://` is checked with the certificates of the system.
   `ws://` is for this machine only: `localhost`, `127.0.0.1` and `::1`.
   sx refuses a URL with a user name or a password in it.
-- The token comes from an environment variable of sx, which `token_env` names.
+- The token comes from the form of the TUI, or from `--token`.
+  The form saves the token in `config.toml` in a sealed form (AES-256-GCM, with a random key in `plugins/secret.key`).
+  The key is on the same disk, so this keeps the token out of plain text and does not stop someone who can read both files.
   sx sends it as `Authorization: Bearer <token>` in the request that opens the connection.
-  The token is never in the URL or in `config.toml`.
-  A plugin with a `token_env` that is empty or not set is not used.
+  The token is never in the URL.
+  A saved token that sx cannot open stops the run with a message.
 - The user approves the `url`.
   A plugin whose `url` is not the approved one is not used until the user runs `sx plugin enable` again.
 - `session.persistent` has no use at a URL, because the server already runs.
@@ -689,11 +660,10 @@ If the variable `PLUGIN_TOKEN` is set, the server refuses a connection that does
 Start the server, then add it:
 
 ```sh
-sx plugin add example --url ws://127.0.0.1:8765
-sx plugin enable example
+sx plugin add --url ws://127.0.0.1:8765
 ```
 
-With a token, start the server with `PLUGIN_TOKEN` set, and add the plugin with `--token-env` and the name of a variable of sx that holds the same token.
+With a token, start the server with `PLUGIN_TOKEN` set, and add the plugin with the same token, in the form or with `--token`.
 
 ## Versions and other transports
 
@@ -725,7 +695,7 @@ A plugin that wants JSON does nothing.
   "id": 1,
   "type": "hello",
   "protocol": 1,
-  "name": "inventory",
+  "name": "acme.inventory",
   "version": "1.2.0",
   "caps": ["hosts"],
   "transports": ["stdio"],

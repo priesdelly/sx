@@ -7,6 +7,9 @@ use std::path::{Path, PathBuf};
 pub enum Source {
     Config,
     KnownHosts,
+    /// The host is not in an ssh file. sx knows it from the `[hosts]` table of its own config: the
+    /// user connected to it, or saved options for it.
+    History,
     /// A plugin gave the host. The name is the name of the plugin.
     Plugin(String),
 }
@@ -17,6 +20,7 @@ impl Source {
         match self {
             Source::Config => "config",
             Source::KnownHosts => "known_hosts",
+            Source::History => "history",
             Source::Plugin(name) => name,
         }
     }
@@ -53,7 +57,7 @@ pub struct HostEntry {
 }
 
 impl HostEntry {
-    fn new(alias: &str, source: Source) -> Self {
+    pub fn new(alias: &str, source: Source) -> Self {
         HostEntry { alias: alias.to_string(), hostname: None, user: None, port: None, source, plugin_args: Vec::new(), info: HostInfo::default() }
     }
 

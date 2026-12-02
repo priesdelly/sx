@@ -89,7 +89,7 @@ fn a_plugin_that_fails_never_blocks_the_connection() {
         Err(PluginError::Timeout),
         Err(PluginError::Closed),
         Ok(Reply::Error { code: ErrorCode::Internal, message: "down".into() }),
-        Ok(Reply::Hosts { hosts: vec![], stop: false }),
+        Ok(Reply::Sync { hosts: Some(vec![]), stop: false, snippets: None, profiles: None, envs: None }),
     ];
     for e in errors {
         let got = ask(vec![("a", fixed(e.clone())), ("b", fixed(Ok(allow(&["-p", "2200"]))))]);

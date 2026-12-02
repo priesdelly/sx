@@ -2,9 +2,9 @@
 
 sx connects to this server for each run and sends one JSON message in each text frame.
 This folder is a uv project. Start the server with:  uv run main.py
-Then add it with:  sx plugin add example --url ws://127.0.0.1:8765
-And turn it on with:  sx plugin enable example
-To ask for a token, start the server with PLUGIN_TOKEN set, and add the plugin with --token-env.
+Then add it with:  sx plugin add --url ws://127.0.0.1:8765
+sx shows what it offers and asks you to allow it.
+To ask for a token, start the server with PLUGIN_TOKEN set, and add the plugin with the same token (--token, or the Token field in the TUI).
 The guide is docs/plugins.md in the sx repository.
 """
 import asyncio
@@ -24,15 +24,15 @@ PORT = int(os.environ.get("PORT", "8765"))
 def answer(msg):
     kind = msg.get("type")
     if kind == "hello":
-        body = {"type": "hello", "protocol": 1, "name": "example", "version": "1.0.0",
+        body = {"type": "hello", "protocol": 1, "name": "example.python-websocket", "version": "1.0.0",
                 "caps": ["hosts", "snippets"], "transports": ["websocket"]}
-    elif kind == "hosts":
+    elif kind == "sync":
         # sx sends the list as it is. The plugin answers with the list it wants,
-        # so it sends back every host it got, and adds its own.
+        # so it sends back every host it got, and adds its own. It answers with its
+        # snippets in the same message. A real plugin reads its server here, and
+        # skips its own cache when msg["fresh"] is true.
         hosts = [h for h in msg.get("hosts", []) if h.get("alias") != HOST["alias"]]
-        body = {"type": "hosts", "hosts": hosts + [HOST]}
-    elif kind == "snippets":
-        body = {"type": "snippets", "snippets": [SNIPPET]}
+        body = {"type": "sync", "hosts": hosts + [HOST], "snippets": [SNIPPET]}
     else:
         body = {"type": "error", "code": "unsupported", "message": "unknown request"}
     return {"v": 1, "id": msg.get("id"), **body}

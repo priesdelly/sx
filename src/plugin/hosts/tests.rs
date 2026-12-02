@@ -1,7 +1,8 @@
 use std::time::Duration;
 
 use super::{
-    CAP, Delta, MAX_HOSTS, MAX_TAG, MAX_TAGS, MAX_VALUE, active, apply, clean_info, diff, fetch, forget, interpret, load_delta, load_with_plugins, refresh_with, run_chain_with, save_delta, to_item, valid,
+    CAP, MAX_HOSTS, MAX_TAG, MAX_TAGS, MAX_VALUE, active, asked, base_hosts, clean_info, fetch, interpret, load_with, load_with_plugins, run_chain_with,
+    to_item, valid,
 };
 use crate::plugin::proto::{ErrorCode, HelloReply, HostItem, Reply, Request};
 use crate::plugin::spec::PluginSpec;
@@ -24,10 +25,10 @@ impl Transport for Script {
         if let Some(e) = &self.fails {
             return Err(e.clone());
         }
-        let Request::Hosts { hosts } = &requests[0] else { panic!("not a hosts request") };
+        let Request::Sync { hosts, .. } = &requests[0] else { panic!("not a sync request") };
         let (hosts, stop) = (self.work)(hosts.clone());
         let hello = HelloReply { protocol: 1, name: "p".into(), version: String::new(), caps: vec![CAP.into()], transports: vec![], encoding: None };
-        Ok(Exchange { hello, replies: vec![Reply::Hosts { hosts, stop }] })
+        Ok(Exchange { hello, replies: vec![Reply::Sync { hosts: Some(hosts), stop, snippets: None, profiles: None, envs: None }] })
     }
 
     fn stderr(&self) -> &str {
@@ -63,11 +64,24 @@ fn base() -> Vec<HostEntry> {
     vec![entry("alpha", "1.1.1.1"), entry("beta", "2.2.2.2"), entry("gamma", "3.3.3.3")]
 }
 
+/// Runs the chain of the plugins that the config asks, and keeps the list in `hosts` of the result.
+fn refresh_with(
+    cfg: &Config,
+    _dir: &std::path::Path,
+    base: &[HostEntry],
+    fresh: bool,
+    make: &mut dyn FnMut(&str, &PluginSpec) -> Box<dyn Transport>,
+) -> super::Refreshed {
+    let (list, mut refreshed) = run_chain_with(fresh, &asked(cfg), base, make);
+    refreshed.hosts = Some(list);
+    refreshed
+}
+
 /// Runs the chain of these plugins, each given by its name and what it does.
-fn chain(plugins: Vec<(&str, Script)>, base: &[HostEntry]) -> (Delta, super::Refreshed) {
+fn chain(plugins: Vec<(&str, Script)>, base: &[HostEntry]) -> (Vec<HostEntry>, super::Refreshed) {
     let list: Vec<(String, PluginSpec)> = plugins.iter().map(|(n, _)| (n.to_string(), on())).collect();
     let mut scripts: Vec<(String, Option<Script>)> = plugins.into_iter().map(|(n, s)| (n.to_string(), Some(s))).collect();
-    run_chain_with(&list, base, &mut |name, _| {
+    run_chain_with(false, &list, base, &mut |name, _| {
         let slot = scripts.iter_mut().find(|(n, _)| n == name).unwrap();
         Box::new(slot.1.take().unwrap())
     })
@@ -109,7 +123,7 @@ fn fetch_sends_the_list_and_gives_the_valid_hosts() {
         (vec![item("web1"), item("-bad"), item("db1"), item("web1")], false)
     });
     let input = vec![item("a"), item("b")];
-    let got = fetch(&on(), &mut p, &input).unwrap();
+    let got = fetch(&on(), &mut p, &input, false).unwrap();
     assert_eq!(got.hosts.iter().map(|h| h.alias.as_str()).collect::<Vec<_>>(), ["web1", "db1"]);
     assert_eq!((got.dropped, got.stop), (2, false), "one that is not valid and one that came twice");
 }
@@ -117,9 +131,9 @@ fn fetch_sends_the_list_and_gives_the_valid_hosts() {
 #[test]
 fn fetch_refuses_a_plugin_that_is_off_or_not_approved_for_hosts() {
     let off = PluginSpec { enabled: false, ..on() };
-    assert!(fetch(&off, &mut script(|h| (h, false)), &[]).is_err());
+    assert!(fetch(&off, &mut script(|h| (h, false)), &[], false).is_err());
     let no_cap = PluginSpec { caps: vec![], ..on() };
-    assert!(fetch(&no_cap, &mut script(|h| (h, false)), &[]).is_err());
+    assert!(fetch(&no_cap, &mut script(|h| (h, false)), &[], false).is_err());
 }
 
 #[test]
@@ -132,22 +146,26 @@ fn fetch_reports_an_error_a_failure_and_too_many_hosts() {
         }
     }
     let err = Reply::Error { code: ErrorCode::Internal, message: "down".into() };
-    let got = fetch(&on(), &mut One(Exchange { hello: hello(&[CAP]), replies: vec![err] }), &[]).unwrap_err();
+    let got = fetch(&on(), &mut One(Exchange { hello: hello(&[CAP]), replies: vec![err] }), &[], false).unwrap_err();
     assert!(got.contains("down"), "{got}");
-    let other = Exchange { hello: hello(&["snippets"]), replies: vec![Reply::Hosts { hosts: vec![], stop: false }] };
-    assert!(fetch(&on(), &mut One(other), &[]).unwrap_err().contains("does not offer"));
+    let other = Exchange {
+        hello: hello(&["snippets"]),
+        replies: vec![Reply::Sync { hosts: Some(vec![]), stop: false, snippets: None, profiles: None, envs: None }],
+    };
+    assert!(fetch(&on(), &mut One(other), &[], false).unwrap_err().contains("does not offer"));
     let wrong = Exchange { hello: hello(&[CAP]), replies: vec![Reply::Hello(hello(&[]))] };
-    assert!(fetch(&on(), &mut One(wrong), &[]).is_err());
-    assert!(fetch(&on(), &mut broken(PluginError::Timeout), &[]).unwrap_err().contains("in time"));
-    let many = Reply::Hosts { hosts: (0..=MAX_HOSTS).map(|i| item(&format!("h{i}"))).collect(), stop: false };
+    assert!(fetch(&on(), &mut One(wrong), &[], false).is_err());
+    assert!(fetch(&on(), &mut broken(PluginError::Timeout), &[], false).unwrap_err().contains("in time"));
+    let many =
+        Reply::Sync { hosts: Some((0..=MAX_HOSTS).map(|i| item(&format!("h{i}"))).collect()), stop: false, snippets: None, profiles: None, envs: None };
     let big = Exchange { hello: hello(&[CAP]), replies: vec![many] };
-    assert!(fetch(&on(), &mut One(big), &[]).unwrap_err().contains("the most"));
+    assert!(fetch(&on(), &mut One(big), &[], false).unwrap_err().contains("the most"));
 }
 
 #[test]
 fn a_plugin_that_echoes_the_list_changes_nothing() {
-    let (delta, r) = chain(vec![("echo", script(|h| (h, false)))], &base());
-    assert!(delta.is_empty(), "{delta:?}");
+    let (list, r) = chain(vec![("echo", script(|h| (h, false)))], &base());
+    assert_eq!(list, base());
     assert!(r.all_ok() && r.stopped_by.is_none());
 }
 
@@ -160,27 +178,23 @@ fn a_plugin_can_add_remove_change_and_reorder() {
         h.push(HostItem { hostname: Some("10.0.0.1".into()), port: Some(2222), ..item("web1") });
         (h, false)
     });
-    let (delta, r) = chain(vec![("inv", p)], &base());
-    assert_eq!(r.results[0].1.as_ref().unwrap().hosts, 3);
-    assert_eq!(delta.removed, ["beta"]);
-    assert_eq!(delta.changed.len(), 1);
-    assert_eq!((delta.changed[0].alias.as_str(), delta.changed[0].user.as_deref()), ("gamma", Some("root")));
-    assert!(delta.changed[0].hostname.is_none(), "only the fields that changed");
-    assert_eq!((delta.added[0].plugin.as_str(), delta.added[0].item.alias.as_str()), ("inv", "web1"));
-    let list = apply(base(), &delta);
-    assert_eq!(aliases(&list), ["alpha", "gamma", "web1"]);
-    assert_eq!(list[1].user.as_deref(), Some("root"));
-    assert_eq!(list[1].plugin_args, ["-l", "root"], "ssh gets only what the plugin changed");
+    let (list, r) = chain(vec![("inv", p)], &base());
+    let info = r.results[0].1.as_ref().unwrap();
+    assert_eq!((info.received, info.hosts, info.added, info.removed), (3, 3, 1, 1));
+    assert_eq!(info.text(), "got 3 hosts and gave back 3: 1 added, 1 removed");
+    assert_eq!(aliases(&list), ["gamma", "alpha", "web1"], "the order is the order of the plugin");
+    assert_eq!(list[0].user.as_deref(), Some("root"));
+    assert_eq!(list[0].plugin_args, ["-l", "root"], "ssh gets only what the plugin changed");
+    assert!(list[1].plugin_args.is_empty());
     assert_eq!(list[2].source.label(), "inv");
     assert_eq!(list[2].plugin_args, ["-o", "HostName=10.0.0.1", "-p", "2222"]);
-    assert!(list[0].plugin_args.is_empty());
 }
 
 #[test]
 fn a_field_that_the_plugin_leaves_out_keeps_its_value() {
     let p = script(|h| (h.into_iter().map(|x| HostItem { alias: x.alias, ..HostItem::default() }).collect(), false));
-    let (delta, _) = chain(vec![("bare", p)], &base());
-    assert!(delta.is_empty());
+    let (list, _) = chain(vec![("bare", p)], &base());
+    assert_eq!(list, base());
     let one = interpret(&base(), &[item("alpha")], "x");
     assert_eq!((one[0].hostname.as_deref(), one[0].user.as_deref()), (Some("1.1.1.1"), Some("me")));
     assert_eq!(one[0].source, Source::Config);
@@ -199,10 +213,10 @@ fn the_plugins_run_one_after_the_other_and_each_gets_what_the_one_before_made() 
         h.push(item("from-second"));
         (h, false)
     });
-    let (delta, r) = chain(vec![("first", first), ("second", second)], &base());
+    let (list, r) = chain(vec![("first", first), ("second", second)], &base());
     assert_eq!(r.results.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>(), ["first", "second"]);
-    assert_eq!(delta.added.len(), 1);
-    assert_eq!((delta.added[0].plugin.as_str(), delta.added[0].item.alias.as_str()), ("second", "from-second"));
+    assert_eq!(aliases(&list), ["alpha", "beta", "gamma", "from-second"]);
+    assert_eq!(list[3].source.label(), "second");
 }
 
 #[test]
@@ -212,11 +226,10 @@ fn a_plugin_can_stop_the_chain() {
         (h, true)
     });
     let never = script(|_| panic!("a plugin after the one that stopped the chain must not run"));
-    let (delta, r) = chain(vec![("one", script(|h| (h, false))), ("stopper", stopper), ("never", never)], &base());
+    let (list, r) = chain(vec![("one", script(|h| (h, false))), ("stopper", stopper), ("never", never)], &base());
     assert_eq!(r.stopped_by.as_deref(), Some("stopper"));
     assert_eq!(r.results.len(), 2);
-    assert_eq!(delta.removed, ["beta", "gamma"]);
-    assert_eq!(delta.stopped_by.as_deref(), Some("stopper"));
+    assert_eq!(aliases(&list), ["alpha"]);
 }
 
 #[test]
@@ -227,81 +240,17 @@ fn a_plugin_that_fails_is_skipped_and_the_chain_goes_on() {
         h.push(item("web1"));
         (h, false)
     });
-    let (delta, r) = chain(vec![("bad", bad), ("good", good)], &base());
+    let (list, r) = chain(vec![("bad", bad), ("good", good)], &base());
     let Err(e) = &r.results[0].1 else { panic!("{:?}", r.results) };
     assert!(e.contains("stopped before") && e.contains("stderr: the token has expired"), "{e}");
     assert!(r.results[1].1.is_ok() && !r.all_ok());
-    assert_eq!(delta.added.len(), 1);
+    assert_eq!(aliases(&list), ["alpha", "beta", "gamma", "web1"]);
 }
 
 #[test]
 fn an_empty_answer_removes_every_host() {
-    let (delta, _) = chain(vec![("clear", script(|_| (vec![], false)))], &base());
-    assert_eq!(delta.removed, ["alpha", "beta", "gamma"]);
-    assert!(apply(base(), &delta).is_empty());
-}
-
-#[test]
-fn a_change_is_applied_to_a_list_that_changed_since_the_refresh() {
-    let p = script(|mut h| {
-        h.retain(|x| x.alias != "beta");
-        h[0].hostname = Some("9.9.9.9".into());
-        h.push(item("web1"));
-        (h, false)
-    });
-    let (delta, _) = chain(vec![("inv", p)], &base());
-    // ssh config now has a new host, has lost alpha and has gained a web1 of its own.
-    let now = vec![entry("beta", "2.2.2.2"), entry("delta", "4.4.4.4"), entry("web1", "5.5.5.5")];
-    let list = apply(now, &delta);
-    assert_eq!(aliases(&list), ["delta", "web1"], "beta stays removed, a change to the lost alpha is ignored");
-    assert_eq!(list[1].hostname.as_deref(), Some("5.5.5.5"), "a host that exists is not replaced by an added one");
-    assert_eq!(list[1].source, Source::Config);
-}
-
-#[test]
-fn the_saved_file_keeps_the_changes_and_ignores_a_damaged_file() {
-    let tmp = tempfile::tempdir().unwrap();
-    assert!(load_delta(tmp.path()).is_empty());
-    let p = script(|mut h| {
-        h.truncate(1);
-        h.push(HostItem { hostname: Some("10.0.0.1".into()), ..item("web1") });
-        (h, true)
-    });
-    let (delta, _) = chain(vec![("inv", p)], &base());
-    save_delta(tmp.path(), &delta).unwrap();
-    assert_eq!(load_delta(tmp.path()), delta);
-    std::fs::write(tmp.path().join("plugins/hosts.json"), "{ not json").unwrap();
-    assert!(load_delta(tmp.path()).is_empty());
-    save_delta(tmp.path(), &delta).unwrap();
-    forget(tmp.path());
-    assert!(load_delta(tmp.path()).is_empty());
-}
-
-#[test]
-fn an_item_in_the_saved_file_that_is_not_valid_is_left_out() {
-    let tmp = tempfile::tempdir().unwrap();
-    let mut d = Delta::default();
-    d.changed.push(item("-oProxyCommand=x"));
-    d.changed.push(item("ok"));
-    d.removed.push("gone".into());
-    save_delta(tmp.path(), &d).unwrap();
-    let got = load_delta(tmp.path());
-    assert_eq!((got.changed.len(), got.removed.len()), (1, 1));
-}
-
-#[test]
-fn diff_and_apply_give_back_the_list_the_plugins_made() {
-    let made = {
-        let mut m = base();
-        m.remove(0);
-        m[0].port = Some("2200".into());
-        m.push(HostEntry { source: Source::Plugin("inv".into()), ..entry("web1", "10.0.0.1") });
-        m
-    };
-    let delta = diff(&base(), &made);
-    let back = apply(base(), &delta);
-    assert_eq!(aliases(&back), ["beta", "gamma", "web1"]);
-    assert_eq!(back[0].port.as_deref(), Some("2200"));
+    let (list, _) = chain(vec![("clear", script(|_| (vec![], false)))], &base());
+    assert!(list.is_empty());
 }
 
 #[test]
@@ -317,30 +266,7 @@ fn only_the_plugins_that_are_on_with_hosts_approved_run_and_in_the_set_order() {
 }
 
 #[test]
-fn a_refresh_saves_the_result_only_when_every_plugin_answered() {
-    let tmp = tempfile::tempdir().unwrap();
-    let mut cfg = Config::default();
-    cfg.plugins.insert("good".into(), on());
-    cfg.plugins.insert("bad".into(), on());
-    let add = |h: Vec<HostItem>| {
-        let mut h = h;
-        h.push(item("web1"));
-        (h, false)
-    };
-    let r = refresh_with(&cfg, tmp.path(), &base(), &mut |name, _| match name {
-        "good" => Box::new(script(add)),
-        _ => Box::new(broken(PluginError::Timeout)),
-    });
-    assert!(!r.all_ok());
-    assert!(load_delta(tmp.path()).is_empty(), "the file is as it was");
-    cfg.plugins.remove("bad");
-    let r = refresh_with(&cfg, tmp.path(), &base(), &mut |_, _| Box::new(script(add)));
-    assert!(r.all_ok());
-    assert_eq!(load_delta(tmp.path()).added.len(), 1);
-}
-
-#[test]
-fn the_host_list_is_the_ssh_files_with_the_saved_changes() {
+fn the_host_list_is_the_ssh_files_changed_by_the_plugins_that_are_on() {
     let tmp = tempfile::tempdir().unwrap();
     let home = tempfile::tempdir().unwrap();
     std::fs::create_dir(home.path().join(".ssh")).unwrap();
@@ -348,13 +274,19 @@ fn the_host_list_is_the_ssh_files_with_the_saved_changes() {
     let mut cfg = Config::default();
     assert_eq!(aliases(&load_with_plugins(Some(home.path()), &cfg, tmp.path())), ["alpha", "beta"]);
     cfg.plugins.insert("inv".into(), on());
-    let mut d = Delta::default();
-    d.removed.push("beta".into());
-    d.added.push(super::Added { plugin: "inv".into(), item: item("web1") });
-    save_delta(tmp.path(), &d).unwrap();
-    assert_eq!(aliases(&load_with_plugins(Some(home.path()), &cfg, tmp.path())), ["alpha", "web1"]);
+    let mut make = |_: &str, _: &PluginSpec| -> Box<dyn Transport> {
+        Box::new(script(|mut h| {
+            h.retain(|x| x.alias != "beta");
+            h.push(item("web1"));
+            (h, false)
+        }))
+    };
+    let (list, r) = load_with(Some(home.path()), &cfg, tmp.path(), false, &active(&cfg), &mut make);
+    assert!(r.all_ok());
+    assert_eq!(aliases(&list), ["alpha", "web1"]);
+    assert_eq!(r.hosts.as_deref(), Some(list.as_slice()));
     cfg.plugins.get_mut("inv").unwrap().enabled = false;
-    assert_eq!(aliases(&load_with_plugins(Some(home.path()), &cfg, tmp.path())), ["alpha", "beta"], "a plugin that is off changes nothing");
+    assert_eq!(aliases(&load_with_plugins(Some(home.path()), &cfg, tmp.path())), ["alpha", "beta"], "a plugin that is off is not asked");
 }
 
 #[test]
@@ -362,15 +294,15 @@ fn a_real_plugin_process_can_add_change_remove_and_stop() {
     let run = |mode: &str| {
         let mode = mode.to_string();
         let list = vec![("mock".to_string(), on())];
-        run_chain_with(&list, &base(), &mut |_, _| Box::new(mock(&mode)))
+        run_chain_with(false, &list, &base(), &mut |_, _| Box::new(mock(&mode)))
     };
-    let (delta, r) = run("ok");
-    assert!(r.all_ok() && delta.removed.is_empty());
-    assert_eq!(delta.added.len(), 1);
-    assert_eq!((delta.added[0].item.alias.as_str(), delta.added[0].item.port), ("web1", Some(2222)));
-    let (delta, _) = run("change");
-    assert_eq!(delta.changed[0].hostname.as_deref(), Some("9.9.9.9"));
-    assert_eq!(run("remove_all").0.removed.len(), 3);
+    let (list, r) = run("ok");
+    assert!(r.all_ok());
+    assert_eq!(aliases(&list), ["alpha", "beta", "gamma", "web1"]);
+    assert_eq!((list[3].port.as_deref(), list[3].source.label()), (Some("2222"), "mock"));
+    let (list, _) = run("change");
+    assert_eq!(list[0].hostname.as_deref(), Some("9.9.9.9"));
+    assert!(run("remove_all").0.is_empty());
     assert_eq!(run("stop").1.stopped_by.as_deref(), Some("mock"));
     for mode in ["crash", "hosts_error", "bad_json"] {
         let (_, r) = run(mode);
@@ -414,12 +346,8 @@ fn a_plugin_can_tag_a_host_and_the_next_plugin_sees_the_tags() {
         assert_eq!(h[0].meta["id"], "i-42");
         (h, false)
     });
-    let (delta, r) = chain(vec![("one", first), ("two", second)], &base());
+    let (list, r) = chain(vec![("one", first), ("two", second)], &base());
     assert!(r.all_ok());
-    assert_eq!(delta.changed.len(), 1);
-    assert_eq!(delta.changed[0].alias, "alpha");
-    assert!(delta.changed[0].hostname.is_none(), "only what changed");
-    let list = apply(base(), &delta);
     assert_eq!(list[0].info.tags, ["web", "eu"]);
     assert_eq!(list[0].info.meta["id"], "i-42");
     assert!(list[0].plugin_args.is_empty(), "tags are not ssh arguments");
@@ -432,22 +360,234 @@ fn a_plugin_that_leaves_out_the_tags_keeps_them() {
     let mut start = base();
     start[0].info.tags = vec!["keep".into()];
     let bare = script(|h| (h.into_iter().map(|x| HostItem { alias: x.alias, ..HostItem::default() }).collect(), false));
-    let (delta, _) = chain(vec![("bare", bare)], &start);
-    assert!(delta.is_empty(), "{delta:?}");
+    let (list, _) = chain(vec![("bare", bare)], &start);
+    assert_eq!(list, start);
 }
 
 #[test]
-fn the_saved_file_keeps_tags_and_cleans_a_file_that_was_edited() {
+fn the_base_list_has_every_source_and_each_host_knows_its_source() {
+    let home = tempfile::tempdir().unwrap();
+    std::fs::create_dir(home.path().join(".ssh")).unwrap();
+    std::fs::write(
+        home.path().join(".ssh/config"),
+        "Host alpha
+",
+    )
+    .unwrap();
+    std::fs::write(
+        home.path().join(".ssh/known_hosts"),
+        "beta ssh-ed25519 AAAA
+",
+    )
+    .unwrap();
+    let mut cfg = Config::default();
+    cfg.hosts.entry("alpha".into()).or_default();
+    cfg.hosts.entry("old".into()).or_default();
+    let list = base_hosts(Some(home.path()), &cfg);
+    let sources: Vec<(&str, &str)> = list.iter().map(|h| (h.alias.as_str(), h.source.label())).collect();
+    assert_eq!(sources, [("alpha", "config"), ("beta", "known_hosts"), ("old", "history")]);
+    assert_eq!(to_item(&list[2]).source.as_deref(), Some("history"), "a plugin sees where the host came from");
+    assert_eq!(aliases(&base_hosts(None, &cfg)), ["alpha", "old"], "the history needs no ssh file");
+}
+
+#[test]
+fn a_plugin_that_empties_the_list_removes_the_hosts_of_every_source() {
     let tmp = tempfile::tempdir().unwrap();
-    let p = script(|mut h| {
-        h.push(tagged("web1", &["prod"], &[("region", "eu")]));
-        (h, false)
-    });
-    let (delta, _) = chain(vec![("inv", p)], &base());
-    save_delta(tmp.path(), &delta).unwrap();
-    assert_eq!(load_delta(tmp.path()).added[0].item.tags, ["prod"]);
-    let text = r#"{"added":[{"plugin":"inv","alias":"x","tags":["a\u001bb"],"meta":{"k":"v\u0007"}}]}"#;
-    std::fs::write(tmp.path().join("plugins/hosts.json"), text).unwrap();
-    let got = load_delta(tmp.path());
-    assert_eq!((got.added[0].item.tags[0].as_str(), got.added[0].item.meta["k"].as_str()), ("ab", "v"));
+    let home = tempfile::tempdir().unwrap();
+    std::fs::create_dir(home.path().join(".ssh")).unwrap();
+    std::fs::write(
+        home.path().join(".ssh/config"),
+        "Host alpha
+",
+    )
+    .unwrap();
+    std::fs::write(
+        home.path().join(".ssh/known_hosts"),
+        "beta ssh-ed25519 AAAA
+",
+    )
+    .unwrap();
+    let mut cfg = Config::default();
+    cfg.hosts.entry("old".into()).or_default();
+    cfg.plugins.insert("inv".into(), on());
+    let base = base_hosts(Some(home.path()), &cfg);
+    let seen = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let seen_by_plugin = seen.clone();
+    let mut make = move |_: &str, _: &PluginSpec| -> Box<dyn Transport> {
+        let seen = seen_by_plugin.clone();
+        Box::new(Script {
+            work: Box::new(move |input| {
+                *seen.borrow_mut() = input.iter().map(|h| h.source.clone().unwrap()).collect::<Vec<_>>();
+                (Vec::new(), false)
+            }),
+            fails: None,
+            stderr: String::new(),
+        })
+    };
+    let refreshed = refresh_with(&cfg, tmp.path(), &base, false, &mut make);
+    assert!(refreshed.all_ok());
+    assert_eq!(*seen.borrow(), ["config", "known_hosts", "history"], "the plugin got every host with its source");
+    assert!(refreshed.hosts.unwrap().is_empty());
+}
+
+#[test]
+fn the_source_is_what_sx_knows_and_never_what_the_plugin_says() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut cfg = Config::default();
+    cfg.hosts.entry("ls".into()).or_default();
+    cfg.hosts.entry("web1".into()).or_default();
+    cfg.plugins.insert("inv".into(), on());
+    let base = base_hosts(None, &cfg);
+    // The plugin says `config` for both history hosts, gives `web1` its own fields, and adds a host.
+    let mut make = |_: &str, _: &PluginSpec| -> Box<dyn Transport> {
+        Box::new(Script {
+            work: Box::new(|mut input| {
+                input.iter_mut().for_each(|h| h.source = Some("config".into()));
+                input[1].hostname = Some("10.1.1.1".into());
+                let mut mine = item("example1");
+                mine.source = Some("known_hosts".into());
+                input.push(mine);
+                (input, false)
+            }),
+            fails: None,
+            stderr: String::new(),
+        })
+    };
+    let list = refresh_with(&cfg, tmp.path(), &base, false, &mut make).hosts.unwrap();
+    let seen: Vec<(&str, &str)> = list.iter().map(|h| (h.alias.as_str(), h.source.label())).collect();
+    assert_eq!(
+        seen,
+        [("ls", "history"), ("web1", "inv"), ("example1", "inv")],
+        "a host that comes back as it was stays in the history, and the plugin has priority for the others"
+    );
+    assert_eq!(list[1].hostname.as_deref(), Some("10.1.1.1"));
+}
+
+#[test]
+fn a_host_that_a_plugin_added_keeps_its_source_after_the_user_connects_to_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut cfg = Config::default();
+    cfg.plugins.insert("inv".into(), on());
+    let mut make = |_: &str, _: &PluginSpec| -> Box<dyn Transport> {
+        Box::new(script(|mut input| {
+            let mut mine = item("example1");
+            mine.hostname = Some("192.0.2.10".into());
+            input.retain(|h| h.alias != "example1");
+            input.push(mine);
+            (input, false)
+        }))
+    };
+    let sources = |cfg: &Config, make: &mut dyn FnMut(&str, &PluginSpec) -> Box<dyn Transport>| {
+        let r = refresh_with(cfg, tmp.path(), &base_hosts(None, cfg), false, make);
+        assert!(r.all_ok());
+        r.hosts.unwrap().iter().map(|h| format!("{}:{}", h.alias, h.source.label())).collect::<Vec<_>>()
+    };
+    assert_eq!(sources(&cfg, &mut make), ["example1:inv"]);
+    // The user connects: the config of sx now has the host.
+    cfg.hosts.entry("example1".into()).or_default();
+    assert_eq!(sources(&cfg, &mut make), ["example1:inv"], "the plugin still gives it");
+    // The plugin stops giving the host: it is in the history only.
+    let mut none = |_: &str, _: &PluginSpec| -> Box<dyn Transport> { Box::new(script(|input| (input, false))) };
+    assert_eq!(sources(&cfg, &mut none), ["example1:history"]);
+}
+
+/// Wraps a transport and records each sync request: the `fresh` flag and how many hosts it carried.
+struct Counting {
+    inner: Box<dyn Transport>,
+    log: std::rc::Rc<std::cell::RefCell<Vec<(String, bool, usize)>>>,
+    name: String,
+}
+
+impl Transport for Counting {
+    fn exchange(&mut self, requests: &[Request], t: Duration) -> Result<Exchange, PluginError> {
+        for r in requests {
+            if let Request::Sync { fresh, hosts } = r {
+                self.log.borrow_mut().push((self.name.clone(), *fresh, hosts.len()));
+            }
+        }
+        self.inner.exchange(requests, t)
+    }
+
+    fn stderr(&self) -> &str {
+        self.inner.stderr()
+    }
+}
+
+fn both(caps: &[&str]) -> PluginSpec {
+    PluginSpec { command: vec!["x".into()], enabled: true, caps: caps.iter().map(|c| c.to_string()).collect(), ..PluginSpec::default() }
+}
+
+#[test]
+fn a_refresh_asks_a_plugin_once_for_hosts_and_content_and_passes_fresh_on() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut cfg = Config::default();
+    cfg.plugins.insert("inv".into(), both(&["hosts", "snippets"]));
+    let log = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    for fresh in [true, false] {
+        log.borrow_mut().clear();
+        let l = log.clone();
+        let mut make = move |name: &str, _: &PluginSpec| -> Box<dyn Transport> {
+            Box::new(Counting { inner: Box::new(mock("show_fresh")), log: l.clone(), name: name.into() })
+        };
+        let r = refresh_with(&cfg, tmp.path(), &base(), fresh, &mut make);
+        assert!(r.all_ok(), "{r:?}");
+        assert_eq!(*log.borrow(), [("inv".to_string(), fresh, 3)], "one request carries the hosts and the flag");
+        assert_eq!(r.content.len(), 1);
+        assert_eq!(r.content[0].1.as_ref().unwrap().count, 1, "the content comes from the same answer");
+        assert_eq!(r.results[0].1.as_ref().unwrap().received, 3);
+    }
+}
+
+#[test]
+fn a_plugin_with_only_content_gets_no_hosts_and_a_plugin_with_only_hosts_is_not_asked_for_content() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut cfg = Config::default();
+    cfg.plugins.insert("a".into(), both(&["snippets"]));
+    cfg.plugins.insert("b".into(), both(&["hosts"]));
+    let log = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let l = log.clone();
+    let mut make =
+        move |name: &str, _: &PluginSpec| -> Box<dyn Transport> { Box::new(Counting { inner: Box::new(mock("ok")), log: l.clone(), name: name.into() }) };
+    let r = refresh_with(&cfg, tmp.path(), &base(), false, &mut make);
+    let log = log.borrow();
+    assert_eq!(
+        log.iter().map(|(n, _, h)| (n.as_str(), *h)).collect::<Vec<_>>(),
+        [("a", 0), ("b", 3)],
+        "a plugin without hosts approved never sees the hosts"
+    );
+    assert_eq!(r.content.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>(), ["a"]);
+    assert_eq!(r.results.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>(), ["b"]);
+}
+
+#[test]
+fn a_plugin_that_ends_the_chain_does_not_stop_the_content_of_the_others() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut cfg = Config::default();
+    cfg.plugins.insert("a".into(), both(&["hosts"]));
+    cfg.plugins.insert("b".into(), both(&["hosts", "snippets"]));
+    cfg.plugins.insert("c".into(), both(&["hosts"]));
+    let log = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let l = log.clone();
+    let mut make = move |name: &str, _: &PluginSpec| -> Box<dyn Transport> {
+        let mode = if name == "a" { "stop" } else { "ok" };
+        Box::new(Counting { inner: Box::new(mock(mode)), log: l.clone(), name: name.into() })
+    };
+    let r = refresh_with(&cfg, tmp.path(), &base(), false, &mut make);
+    assert_eq!(r.stopped_by.as_deref(), Some("a"));
+    // `b` is asked for its content with no hosts. `c` has nothing else to give, so it is not asked.
+    assert_eq!(log.borrow().iter().map(|(n, _, h)| (n.as_str(), *h)).collect::<Vec<_>>(), [("a", 3), ("b", 0)]);
+    assert_eq!(r.content.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>(), ["b"]);
+    assert_eq!(r.results.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>(), ["a"], "the hosts of `b` do not count");
+}
+
+#[test]
+fn content_that_is_not_valid_does_not_spoil_the_hosts_of_the_same_answer() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut cfg = Config::default();
+    cfg.plugins.insert("inv".into(), both(&["hosts", "snippets"]));
+    let mut make = |_: &str, _: &PluginSpec| -> Box<dyn Transport> { Box::new(mock("bad_name")) };
+    let r = refresh_with(&cfg, tmp.path(), &base(), false, &mut make);
+    assert!(r.all_ok(), "the hosts are fine");
+    assert!(r.content[0].1.as_ref().unwrap_err().contains("../x"));
+    assert!(r.hosts.unwrap().iter().any(|h| h.alias == "web1"), "the hosts are in the list");
 }

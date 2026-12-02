@@ -40,11 +40,17 @@ fn only_the_approved_capabilities_are_allowed() {
 
 #[test]
 fn names_and_commands_are_checked() {
-    for ok in ["inventory", "a", "my-plugin_2"] {
+    for ok in ["inventory", "a", "my-plugin_2", "acme.inventory"] {
         assert!(check_name(ok).is_ok(), "{ok}");
     }
-    for bad in ["", "Up", "a b", "-x", "_x", "a/b", "..", "a.b", &"a".repeat(33)] {
+    for bad in ["", "Up", "a b", "-x", "_x", "a/b", "..", "a..b", "a.", ".a", &"a".repeat(65)] {
         assert!(check_name(bad).is_err(), "{bad}");
+    }
+    for ok in ["acme.inventory", "a1.b-2", "x.y"] {
+        assert!(crate::plugin::spec::check_plugin_id(ok).is_ok(), "{ok}");
+    }
+    for bad in ["inventory", "", ".x", "x.", "a.b.c", "Acme.x", "a_b.c", "-a.b", "a.-b", "a b.c"] {
+        assert!(crate::plugin::spec::check_plugin_id(bad).is_err(), "{bad}");
     }
     assert!(check_command(&["ssh".into(), "box".into(), "tool".into()]).is_ok());
     assert!(check_command(&[]).is_err());

@@ -95,18 +95,20 @@ fn the_examples_work() {
         if !usable(e) {
             continue;
         }
-        let run = ask(e, &[Request::Snippets {}, Request::Hosts { hosts: vec![item("alpha"), item("beta")] }]);
-        assert_eq!(run.hello.name, "example");
+        let run = ask(e, &[Request::Sync { fresh: false, hosts: vec![item("alpha"), item("beta")] }]);
+        assert!(run.hello.name.starts_with("example."), "{}", run.hello.name);
+        assert!(crate::plugin::spec::check_plugin_id(&run.hello.name).is_ok());
         assert!(run.hello.caps.contains(&"snippets".to_string()) && run.hello.caps.contains(&"hosts".to_string()));
-        match &run.replies[0] {
-            Reply::Snippets { snippets } => {
-                assert_eq!(snippets.len(), 1, "{}", e.language);
-                assert_eq!(snippets[0].name, "example-hello");
-                assert_eq!(snippets[0].content, "alias hello='echo hello from the example plugin'\n");
-            }
-            other => panic!("{}: {other:?}", e.language),
-        }
-        let Reply::Hosts { hosts: list, stop } = &run.replies[1] else { panic!("{}: {:?}", e.language, run.replies[1]) };
+        let Reply::Sync { hosts: Some(list), stop, snippets: Some(snippets), .. } = &run.replies[0] else {
+            panic!("{}: {:?}", e.language, run.replies[0])
+        };
+        assert_eq!(snippets.len(), 1, "{}", e.language);
+        assert_eq!(snippets[0].name, "example-hello");
+        assert_eq!(
+            snippets[0].content,
+            "alias hello='echo hello from the example plugin'
+"
+        );
         let aliases: Vec<&str> = list.iter().map(|h| h.alias.as_str()).collect();
         assert_eq!(aliases, ["alpha", "beta", "example1"], "{}: the hosts it got come back, and its own is added", e.language);
         assert!(!stop);
@@ -119,8 +121,8 @@ fn the_examples_work() {
 #[test]
 fn a_second_run_does_not_add_the_host_twice() {
     for e in EXAMPLES.iter().filter(|e| e.url.is_none() && usable(e)) {
-        let run = ask(e, &[Request::Hosts { hosts: vec![item("alpha"), item("example1")] }]);
-        let Reply::Hosts { hosts: list, .. } = &run.replies[0] else { panic!() };
+        let run = ask(e, &[Request::Sync { fresh: false, hosts: vec![item("alpha"), item("example1")] }]);
+        let Reply::Sync { hosts: Some(list), .. } = &run.replies[0] else { panic!() };
         assert_eq!(list.iter().filter(|h| h.alias == "example1").count(), 1, "{}", e.language);
     }
 }

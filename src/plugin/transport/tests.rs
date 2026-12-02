@@ -10,10 +10,10 @@ const SECS: Duration = Duration::from_secs(10);
 fn the_handshake_and_a_request_work_with_a_real_process() {
     let mut plugin = mock("ok");
     let input = HostItem { alias: "alpha".into(), ..HostItem::default() };
-    let run = plugin.exchange(&[Request::Hosts { hosts: vec![input] }], SECS).unwrap();
+    let run = plugin.exchange(&[Request::Sync { fresh: false, hosts: vec![input] }], SECS).unwrap();
     assert_eq!(run.hello.name, "mock");
     assert_eq!(run.hello.caps, ["hosts", "snippets", "profiles", "envs", "hook.before_connect", "hook.after_disconnect"]);
-    let [Reply::Hosts { hosts, stop }] = run.replies.as_slice() else { panic!("{:?}", run.replies) };
+    let [Reply::Sync { hosts: Some(hosts), stop, .. }] = run.replies.as_slice() else { panic!("{:?}", run.replies) };
     assert!(!stop);
     assert_eq!(hosts.len(), 2, "the list that was sent, and one more");
     assert_eq!(hosts[0].alias, "alpha");
@@ -29,8 +29,8 @@ fn a_run_with_no_request_is_only_the_handshake() {
 
 #[test]
 fn an_error_reply_to_a_request_is_returned_to_the_caller() {
-    let run = mock("hosts_error").exchange(&[Request::Hosts { hosts: vec![] }], SECS).unwrap();
-    assert_eq!(run.replies, [Reply::Error { code: ErrorCode::Unsupported, message: "no hosts".into() }]);
+    let run = mock("hosts_error").exchange(&[Request::Sync { fresh: false, hosts: vec![] }], SECS).unwrap();
+    assert_eq!(run.replies, [Reply::Error { code: ErrorCode::Internal, message: "no hosts".into() }]);
 }
 
 #[test]
@@ -85,7 +85,7 @@ fn stderr_is_kept_for_the_status_view_and_is_not_parsed() {
 #[test]
 fn lines_before_the_hello_reply_that_are_not_json_are_skipped() {
     // The test harness prints "running 1 test" first, and the mock adds a banner.
-    assert_eq!(mock("noisy_stdout").exchange(&[Request::Hosts { hosts: vec![] }], SECS).unwrap().hello.name, "mock");
+    assert_eq!(mock("noisy_stdout").exchange(&[Request::Sync { fresh: false, hosts: vec![] }], SECS).unwrap().hello.name, "mock");
 }
 
 #[test]
@@ -115,7 +115,7 @@ fn persistent(mode: &str, name: &str) -> StdioTransport {
 
 /// Which process answered and how many requests it has served, from the last reply to `snippets`.
 fn served(run: &super::Exchange) -> (String, u32) {
-    let Some(Reply::Snippets { snippets }) = run.replies.last() else { panic!("{:?}", run.replies) };
+    let Some(Reply::Sync { snippets: Some(snippets), .. }) = run.replies.last() else { panic!("{:?}", run.replies) };
     let (pid, n) = snippets[0].content.split_once(':').unwrap();
     (pid.to_string(), n.parse().unwrap())
 }
@@ -128,12 +128,12 @@ fn in_pool(name: &str) -> bool {
 #[test]
 fn a_plugin_that_stays_running_answers_the_next_run_with_the_same_process() {
     let mut plugin = persistent("persistent", "stays");
-    let first = served(&plugin.exchange(&[Request::Snippets {}], SECS).unwrap());
-    let second = served(&plugin.exchange(&[Request::Snippets {}, Request::Snippets {}], SECS).unwrap());
+    let first = served(&plugin.exchange(&[Request::Sync { fresh: false, hosts: vec![] }], SECS).unwrap());
+    let second = served(&plugin.exchange(&[Request::Sync { fresh: false, hosts: vec![] }, Request::Sync { fresh: false, hosts: vec![] }], SECS).unwrap());
     assert_eq!(second.0, first.0, "one process");
     assert_eq!((first.1, second.1), (1, 3));
     super::stop("stays");
-    let third = served(&plugin.exchange(&[Request::Snippets {}], SECS).unwrap());
+    let third = served(&plugin.exchange(&[Request::Sync { fresh: false, hosts: vec![] }], SECS).unwrap());
     assert_ne!(third.0, first.0, "a new process after stop");
     assert_eq!(third.1, 1);
     super::stop("stays");
@@ -144,8 +144,8 @@ fn a_plugin_that_stays_running_answers_the_next_run_with_the_same_process() {
 fn a_plugin_is_not_kept_unless_the_user_approved_it() {
     let mut plugin = persistent("persistent", "unapproved");
     plugin.keep = false;
-    let first = served(&plugin.exchange(&[Request::Snippets {}], SECS).unwrap());
-    let second = served(&plugin.exchange(&[Request::Snippets {}], SECS).unwrap());
+    let first = served(&plugin.exchange(&[Request::Sync { fresh: false, hosts: vec![] }], SECS).unwrap());
+    let second = served(&plugin.exchange(&[Request::Sync { fresh: false, hosts: vec![] }], SECS).unwrap());
     assert_ne!(first.0, second.0, "a new process for each run");
     assert_eq!((first.1, second.1), (1, 1));
     assert!(!in_pool("unapproved"));
@@ -163,8 +163,8 @@ fn a_plugin_that_does_not_ask_to_stay_is_not_kept() {
 #[test]
 fn a_process_that_ended_between_two_runs_is_started_again() {
     let mut plugin = persistent("persistent_once", "dies");
-    let first = served(&plugin.exchange(&[Request::Snippets {}], SECS).unwrap());
-    let second = served(&plugin.exchange(&[Request::Snippets {}], SECS).unwrap());
+    let first = served(&plugin.exchange(&[Request::Sync { fresh: false, hosts: vec![] }], SECS).unwrap());
+    let second = served(&plugin.exchange(&[Request::Sync { fresh: false, hosts: vec![] }], SECS).unwrap());
     assert_ne!(first.0, second.0, "the first process had ended");
     assert_eq!(second.1, 1);
     super::stop("dies");
@@ -173,10 +173,10 @@ fn a_process_that_ended_between_two_runs_is_started_again() {
 #[test]
 fn a_request_that_times_out_ends_the_process() {
     let mut plugin = persistent("persistent_hang", "hangs");
-    plugin.exchange(&[Request::Snippets {}], SECS).unwrap();
+    plugin.exchange(&[Request::Sync { fresh: false, hosts: vec![] }], SECS).unwrap();
     assert!(in_pool("hangs"));
     let start = Instant::now();
-    assert_eq!(plugin.exchange(&[Request::Snippets {}], Duration::from_millis(300)).unwrap_err(), PluginError::Timeout);
+    assert_eq!(plugin.exchange(&[Request::Sync { fresh: false, hosts: vec![] }], Duration::from_millis(300)).unwrap_err(), PluginError::Timeout);
     assert!(start.elapsed() < Duration::from_secs(5));
     assert!(!in_pool("hangs"), "the process is gone");
 }
@@ -198,9 +198,9 @@ fn a_plugin_with_another_name_than_the_approved_one_is_refused() {
 fn a_plugin_that_chose_messagepack_gets_messages_with_a_length() {
     let mut plugin = mock("msgpack");
     let input = HostItem { alias: "alpha".into(), hostname: Some("10.0.0.1".into()), port: Some(2200), tags: vec!["t".into()], ..HostItem::default() };
-    let run = plugin.exchange(&[Request::Snippets {}, Request::Hosts { hosts: vec![input] }, Request::Snippets {}], SECS).unwrap();
+    let run = plugin.exchange(&[Request::Sync { fresh: false, hosts: vec![input] }], SECS).unwrap();
     assert_eq!(run.hello.encoding.as_deref(), Some("msgpack"));
-    let [Reply::Snippets { snippets }, Reply::Hosts { hosts, .. }, Reply::Snippets { .. }] = run.replies.as_slice() else { panic!("{:?}", run.replies) };
+    let [Reply::Sync { snippets: Some(snippets), hosts: Some(hosts), .. }] = run.replies.as_slice() else { panic!("{:?}", run.replies) };
     assert_eq!(snippets.len(), 2);
     assert_eq!((hosts[0].alias.as_str(), hosts[0].port, hosts[0].tags.as_slice()), ("alpha", Some(2200), ["t".to_string()].as_slice()));
     assert_eq!(hosts[1].alias, "web1");
@@ -209,8 +209,8 @@ fn a_plugin_that_chose_messagepack_gets_messages_with_a_length() {
 #[test]
 fn a_plugin_that_stays_running_keeps_the_encoding_it_chose() {
     let mut plugin = persistent("persistent_msgpack", "binary");
-    let first = served(&plugin.exchange(&[Request::Snippets {}], SECS).unwrap());
-    let second = served(&plugin.exchange(&[Request::Snippets {}], SECS).unwrap());
+    let first = served(&plugin.exchange(&[Request::Sync { fresh: false, hosts: vec![] }], SECS).unwrap());
+    let second = served(&plugin.exchange(&[Request::Sync { fresh: false, hosts: vec![] }], SECS).unwrap());
     assert_eq!(first.0, second.0, "one process");
     assert_eq!((first.1, second.1), (1, 2));
     super::stop("binary");
@@ -224,11 +224,11 @@ fn an_encoding_that_sx_did_not_offer_is_refused() {
 
 #[test]
 fn a_message_with_too_long_a_length_stops_the_run() {
-    assert_eq!(mock("msgpack_huge").exchange(&[Request::Snippets {}], SECS).unwrap_err(), PluginError::LineTooLong);
+    assert_eq!(mock("msgpack_huge").exchange(&[Request::Sync { fresh: false, hosts: vec![] }], SECS).unwrap_err(), PluginError::LineTooLong);
 }
 
 #[test]
 fn a_plugin_that_names_no_encoding_uses_json() {
-    let run = mock("ok").exchange(&[Request::Snippets {}], SECS).unwrap();
+    let run = mock("ok").exchange(&[Request::Sync { fresh: false, hosts: vec![] }], SECS).unwrap();
     assert_eq!(run.hello.encoding, None);
 }

@@ -8,10 +8,9 @@ use crate::plugin::{cmd, content, hosts as plugin_hosts, spec::PluginSpec};
 pub(super) struct Asking {
     pub review: cmd::Review,
     pub scroll: u16,
+    /// A plugin that is not saved yet. It is saved when the user says yes.
+    pub new: Option<PluginSpec>,
 }
-
-/// What a background refresh found, for the plugin rows.
-pub(super) type Found = Vec<(String, Result<content::Found, String>)>;
 
 /// The state of a plugin for its row.
 fn state_of(spec: &PluginSpec, cache: &content::Cache, name: &str) -> (&'static str, Color) {
@@ -41,18 +40,17 @@ impl App {
 
     /// Reads the approved content again after a plugin was turned on, off or removed, and the lists
     /// that show it.
-    fn reload_plugin_content(&mut self) {
+    pub(super) fn reload_plugin_content(&mut self) {
         self.plug_cache = content::load(&self.dir);
         self.cfg.plugin_profiles = content::profiles(&self.dir);
         self.cfg.plugin_envs = content::envs(&self.dir);
         self.snippets = config::list_snippets(&self.dir);
-        let hosts = plugin_hosts::load_with_plugins(self.home.as_deref(), &self.cfg, &self.dir);
-        self.set_hosts(hosts);
         self.payload_cache = None;
     }
 
     /// Starts a refresh of the hosts and of the content in the background.
-    pub(super) fn refresh_plugins(&mut self) {
+    /// Asks the plugins. With `fresh`, they are told to skip their caches.
+    pub(super) fn refresh_plugins(&mut self, fresh: bool) {
         if self.plugin_rx.is_some() {
             return self.say("the plugins are being asked already");
         }
@@ -65,60 +63,53 @@ impl App {
         }
         let (cfg, dir, home) = (self.cfg.clone(), self.dir.clone(), self.home.clone());
         let (tx, rx) = std::sync::mpsc::channel();
-        let (ctx, crx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            let _ = ctx.send(content::refresh(&cfg, &dir));
-            let base = home.map(|h| crate::ssh_config::load_hosts(&h)).unwrap_or_default();
-            let _ = tx.send(plugin_hosts::refresh(&cfg, &dir, &base));
+            let _ = tx.send(plugin_hosts::refresh(home.as_deref(), &cfg, &dir, fresh).1);
         });
         self.plugin_rx = Some(rx);
-        self.content_rx = Some(crx);
         self.say("asking the plugins ...");
     }
 
-    /// Takes the answer about the content of the plugins when it has come.
-    pub(super) fn poll_plugin_content(&mut self) {
-        let Some(rx) = &self.content_rx else { return };
-        let Ok(found) = rx.try_recv() else { return };
-        self.content_rx = None;
-        for (name, result) in found {
-            let note = match result {
-                Ok(f) if f.changed => "the content is not what you approved".to_string(),
-                Ok(f) => format!("{} snippets, {} profiles, {} environments", f.count, f.profiles, f.envs),
-                Err(e) => format!("fails: {e}"),
-            };
-            self.plug_notes.insert(name, note);
-        }
-        self.reload_plugin_content();
-    }
-
+    /// Saves the plugins, reads their content again and asks the plugins that are on for the hosts.
     fn save_plugins(&mut self) {
         self.save_cfg();
         self.reload_plugin_content();
+        if self.cfg.plugins.values().any(|p| p.enabled) {
+            if self.plugin_rx.is_none() {
+                self.refresh_plugins(false);
+            }
+        } else {
+            let hosts = plugin_hosts::base_hosts(self.home.as_deref(), &self.cfg);
+            self.set_hosts(hosts);
+        }
     }
 
-    pub(super) fn add_plugin(&mut self, text: &str) {
-        let words: Vec<String> = text.split_whitespace().map(String::from).collect();
-        let Some((name, command)) = words.split_first() else { return self.fail("type a name and a command or a URL") };
-        let added = match command {
-            [url] if crate::plugin::spec::is_url(url) => cmd::add_url(&mut self.cfg, name, url, None),
-            _ => cmd::add(&mut self.cfg, name, command.to_vec()),
-        };
-        match added {
-            Ok(()) => {
-                self.save_plugins();
-                let at = self.plugin_names().iter().position(|n| n == name).unwrap_or(0);
-                self.plug_state.select(Some(at));
-                self.say(format!("added {name}, it is off until you turn it on with Space"));
+    /// Starts a plugin that is not saved, and asks the user to allow it. It is saved under the name
+    /// that the plugin gives, when the user says yes.
+    pub(super) fn start_add(&mut self, spec: PluginSpec) -> Result<(), String> {
+        let mut transport = self.review_transport("new", &spec);
+        let review = match cmd::review_new(&spec, transport.as_mut()) {
+            Ok(r) => r,
+            Err(e) => {
+                let first = transport.stderr().lines().map(str::trim).find(|l| !l.is_empty()).map(|l| format!(" (stderr: {l})")).unwrap_or_default();
+                return Err(format!("{e}{first}"));
             }
-            Err(e) => self.fail(e),
+        };
+        if self.cfg.plugins.contains_key(&review.name) {
+            return Err(format!("a plugin named {} exists, remove it first", review.name));
         }
+        if review.grant.is_empty() {
+            return Err(format!("{} offers nothing that this sx can use", review.name));
+        }
+        let name = review.name.clone();
+        self.plug_asking = Some(Asking { review, scroll: 0, new: Some(spec) });
+        self.mode = Mode::Confirm(Pending::Enable(name));
+        Ok(())
     }
 
     pub(super) fn remove_plugin(&mut self, name: &str) {
         match cmd::remove(&mut self.cfg, name) {
             Ok(()) => {
-                plugin_hosts::forget(&self.dir);
                 content::forget(&self.dir, name);
                 self.plug_notes.remove(name);
                 self.save_plugins();
@@ -132,7 +123,6 @@ impl App {
     fn disable_plugin(&mut self, name: &str) {
         match cmd::disable(&mut self.cfg, name) {
             Ok(()) => {
-                plugin_hosts::forget(&self.dir);
                 content::forget(&self.dir, name);
                 self.plug_notes.remove(name);
                 self.save_plugins();
@@ -158,7 +148,7 @@ impl App {
         match cmd::review(&self.cfg, name, transport.as_mut()) {
             Ok(r) if r.grant.is_empty() => self.fail(format!("{name} offers nothing that this sx can use")),
             Ok(review) => {
-                self.plug_asking = Some(Asking { review, scroll: 0 });
+                self.plug_asking = Some(Asking { review, scroll: 0, new: None });
                 self.mode = Mode::Confirm(Pending::Enable(name.to_string()));
             }
             Err(e) => {
@@ -170,18 +160,24 @@ impl App {
 
     /// The user said yes to the review.
     pub(super) fn approve_plugin(&mut self, name: &str) {
-        let Some(asking) = self.plug_asking.take() else { return };
-        let r = asking.review;
+        let Some(asking) = self.plug_asking.take() else {
+            return;
+        };
+        let r = asking.review.clone();
         if r.name != name {
             return;
         }
-        let stored = cmd::approve(&mut self.cfg, &r).map_err(|e| e.to_string()).and_then(|()| content::store(&self.dir, name, r.content.clone()).map_err(|e| format!("cannot save the content: {e}")));
+        let saved = match &asking.new {
+            Some(spec) => cmd::install(&mut self.cfg, spec, &r),
+            None => cmd::approve(&mut self.cfg, &r).map_err(|e| e.to_string()),
+        };
+        let stored = saved.and_then(|()| content::store(&self.dir, name, r.content.clone()).map_err(|e| format!("cannot save the content: {e}")));
         match stored {
             Ok(()) => {
                 self.plug_notes.remove(name);
                 self.save_plugins();
                 self.say(format!("{name} is on"));
-                self.refresh_plugins();
+                self.refresh_plugins(false);
             }
             Err(e) => self.fail(e),
         }
@@ -220,13 +216,13 @@ impl App {
             KeyCode::Up => Self::move_sel(&mut self.plug_state, len, -1),
             KeyCode::Down => Self::move_sel(&mut self.plug_state, len, 1),
             KeyCode::Char(' ') | KeyCode::Enter => self.toggle_plugin(),
-            KeyCode::Char('n') if ctrl => self.mode = Mode::Input(InputKind::NewPlugin, String::new()),
+            KeyCode::Char('n') if ctrl => self.mode = Mode::PluginForm(Box::new(PluginForm::new())),
             KeyCode::Char('d') if ctrl => {
                 if let Some(n) = self.selected_plugin() {
                     self.mode = Mode::Confirm(Pending::Plugin(n));
                 }
             }
-            KeyCode::Char('r') if ctrl => self.refresh_plugins(),
+            KeyCode::Char('r') if ctrl => self.refresh_plugins(true),
             KeyCode::Esc => self.quit = true,
             _ => {}
         }
@@ -267,8 +263,10 @@ impl App {
         if let Some(a) = &self.plug_asking {
             let lines = cmd::show(&a.review).lines().count() as u16;
             let scroll = a.scroll.min(lines.saturating_sub(area.height.saturating_sub(2)));
-            let text = format!("{}\nUp/Down scrolls", cmd::show(&a.review));
-            let block = Block::bordered().title(format!(" Allow {}? ", a.review.name)).border_style(Style::new().fg(Color::Yellow));
+            let mut text = review_lines(&cmd::show(&a.review));
+            text.push(Line::raw(""));
+            text.push(Line::styled("↑/↓ scrolls", dim));
+            let block = Block::bordered().title(" Allow plugin ").border_style(Style::new().fg(Color::Yellow));
             f.render_widget(Paragraph::new(text).block(block).scroll((scroll, 0)), area);
             self.hits.plug_list = Rect::default();
             return;
@@ -277,7 +275,8 @@ impl App {
         let [list_a, detail_a] = Layout::vertical([Constraint::Min(3), Constraint::Length(detail_h)]).areas(area);
         let block = Block::bordered().title(" Plugins, in the order they run ");
         let inner = block.inner(list_a);
-        self.hits.plug_list = inner;
+        let [head_a, rows_a] = Layout::vertical([Constraint::Length(1), Constraint::Min(0)]).areas(inner);
+        self.hits.plug_list = rows_a;
         let names = self.plugin_names();
         let rows: Vec<ListItem> = names
             .iter()
@@ -289,6 +288,7 @@ impl App {
                     Span::styled(format!(" {:<3}", i + 1), dim),
                     Span::raw(format!("{name:<16} ")),
                     Span::styled(format!("{state:<8}"), Style::new().fg(color)),
+                    Span::styled(format!("{:<10}", transport_of(spec)), dim),
                     Span::styled(format!("{:<30}", truncate(&caps_text(spec), 29)), Style::new().fg(Color::Cyan)),
                     Span::styled(cmd::target(spec), dim),
                 ]))
@@ -302,9 +302,12 @@ impl App {
             ];
             f.render_widget(Paragraph::new(hint).block(block), list_a);
         } else {
-            let list = List::new(rows).block(block).highlight_style(Style::new().add_modifier(Modifier::REVERSED));
-            f.render_stateful_widget(list, list_a, &mut self.plug_state);
-            Self::scrollbar(f, Rect { x: list_a.x, width: list_a.width, ..inner }, names.len(), self.plug_state.offset());
+            f.render_widget(block, list_a);
+            let head = format!(" {:<3}{:<17}{:<8}{:<10}{:<30}{}", "#", "name", "state", "transport", "offers", "command or url");
+            f.render_widget(Paragraph::new(head).style(Style::new().add_modifier(Modifier::BOLD)), head_a);
+            let list = List::new(rows).highlight_style(Style::new().add_modifier(Modifier::REVERSED));
+            f.render_stateful_widget(list, rows_a, &mut self.plug_state);
+            Self::scrollbar(f, Rect { x: list_a.x, width: list_a.width, ..rows_a }, names.len(), self.plug_state.offset());
         }
         if detail_h == 0 {
             return;
@@ -318,12 +321,15 @@ impl App {
         let mut lines = vec![Line::from(vec![key(cmd::target_label(spec)), Span::raw(cmd::target(spec))])];
         let approved = if spec.enabled { spec.caps.join(", ") } else { "nothing: it is off".to_string() };
         lines.push(Line::from(vec![key("approved"), Span::raw(approved)]));
-        if let Some(e) = self.plug_cache.get(&name) {
-            let c = &e.content;
-            lines.push(Line::from(vec![
-                key("approved"),
-                Span::raw(format!("{} snippets, {} profiles, {} environments", c.snippets.len(), c.profiles.len(), c.envs.len())),
-            ]));
+        // What the plugin gave at the last refresh. Before a refresh it is the approved content.
+        let content = self.plug_notes.get(&name).cloned().or_else(|| {
+            self.plug_cache.get(&name).map(|e| {
+                let c = &e.content;
+                format!("{} snippets, {} profiles, {} environments (approved)", c.snippets.len(), c.profiles.len(), c.envs.len())
+            })
+        });
+        if let Some(text) = content {
+            lines.push(Line::from(vec![key("content"), Span::raw(text)]));
         }
         if let Some(e) = self.plug_cache.get(&name) {
             let names = |list: Vec<String>| match list.len() {
@@ -339,18 +345,68 @@ impl App {
                 }
             }
         }
-        if let Some(note) = self.plug_notes.get(&name) {
-            lines.push(Line::from(vec![key("content"), Span::raw(note.clone())]));
-        }
         if let Some(note) = self.plug_hosts_note.get(&name) {
             lines.push(Line::from(vec![key("hosts"), Span::raw(note.clone())]));
         }
         if self.plug_cache.get(&name).is_some_and(|e| e.changed) {
             lines.push(Line::styled(" It gives other content than you approved. The approved content stays in use. Press Space to review the new one.", Style::new().fg(Color::Yellow)));
         }
-        if let Some(by) = plugin_hosts::load_delta(&self.dir).stopped_by.filter(|b| *b == name) {
-            lines.push(Line::styled(format!(" {by} ended the host chain at the last refresh."), dim));
+        if self.plug_stopped_by.as_deref() == Some(name.as_str()) {
+            lines.push(Line::styled(format!(" {name} ended the host chain at the last refresh."), dim));
         }
         f.render_widget(Paragraph::new(lines).block(Block::bordered().title(format!(" {name} "))).wrap(Wrap { trim: false }), detail_a);
     }
+}
+
+/// How sx talks to the plugin: a command is stdio, and a URL is a WebSocket.
+fn transport_of(spec: &PluginSpec) -> &'static str {
+    if spec.url.is_some() { "websocket" } else { "stdio" }
+}
+
+/// Colors the text of a review. The text has a fixed shape: a line that starts at the left edge
+/// names a block, a line with a bullet is a permission, and an indented line is an item.
+pub(super) fn review_lines(text: &str) -> Vec<Line<'static>> {
+    let dim = Style::new().add_modifier(Modifier::DIM);
+    let block = Style::new().fg(Color::Yellow).add_modifier(Modifier::BOLD);
+    text.lines()
+        .enumerate()
+        .map(|(i, line)| {
+            if i == 0 {
+                return Line::styled(line.to_string(), Style::new().add_modifier(Modifier::BOLD));
+            }
+            if let Some(rest) = line.strip_prefix("  - ") {
+                // A permission is one text. An item has its name, two spaces, and what it has.
+                let mut spans = vec![Span::raw("  "), Span::styled("- ", Style::new().fg(Color::Green))];
+                match rest.split_once("  ") {
+                    Some((name, more)) => {
+                        spans.extend([Span::styled(name.to_string(), Style::new().fg(Color::Cyan)), Span::styled(format!("  {more}"), dim)])
+                    }
+                    None => spans.push(Span::raw(rest.to_string())),
+                }
+                return Line::from(spans);
+            }
+            if let Some(rest) = line.strip_prefix("    Asks before these commands: ") {
+                return Line::from(vec![
+                    Span::styled("    Asks before these commands: ", Style::new().fg(Color::Yellow)),
+                    Span::styled(rest.to_string(), Style::new().fg(Color::Red)),
+                ]);
+            }
+            if line.starts_with("  ") {
+                return Line::raw(line.to_string());
+            }
+            if line.starts_with("Not supported") {
+                return Line::styled(line.to_string(), Style::new().fg(Color::Red));
+            }
+            if line.starts_with("It offers nothing") {
+                return Line::styled(line.to_string(), Style::new().fg(Color::Yellow));
+            }
+            if line.ends_with(':') || line.ends_with(" bytes):") {
+                return Line::styled(line.to_string(), block);
+            }
+            match line.split_once(": ") {
+                Some((label, rest)) => Line::from(vec![Span::styled(format!("{label}: "), dim), Span::raw(rest.to_string())]),
+                None => Line::raw(line.to_string()),
+            }
+        })
+        .collect()
 }

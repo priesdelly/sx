@@ -14,6 +14,7 @@ mod examples;
 pub mod hooks;
 pub mod hosts;
 pub mod proto;
+pub mod secret;
 pub mod spec;
 pub mod transport;
 pub mod trust;
@@ -56,7 +57,7 @@ fn make(name: &str, spec: &PluginSpec, home: &std::path::Path, review: bool) -> 
         return Box::new(transport::websocket::WebSocketTransport {
             name: name.to_string(),
             url: url.clone(),
-            token_env: spec.token_env.clone(),
+            token: spec.token.as_deref().map(|t| secret::open(home, t)),
             expect_name,
             approved: review || !spec.enabled || spec.approved_url == *url,
         });

@@ -1,9 +1,19 @@
+use super::{CAP, Content, ENVS_CAP, Entry, MAX_BYTES, PROFILES_CAP, fetch, forget, hash, load, names, read, size, store};
+use crate::config::{self, Config};
 use crate::plugin::cmd::{approve, review, show, status};
 use crate::plugin::proto::SnippetItem;
-use super::{CAP, Content, ENVS_CAP, PROFILES_CAP, Entry, MAX_BYTES, fetch, forget, hash, load, names, read, refresh_with, size, store};
 use crate::plugin::spec::PluginSpec;
 use crate::plugin::tests::mock;
-use crate::config::{self, Config};
+
+/// A refresh of the plugins, and what it found in their content.
+fn refresh_with(
+    cfg: &Config,
+    dir: &std::path::Path,
+    fresh: bool,
+    make: &mut dyn FnMut(&str, &PluginSpec) -> Box<dyn crate::plugin::transport::Transport>,
+) -> Vec<(String, Result<super::Found, String>)> {
+    crate::plugin::hosts::load_with(None, cfg, dir, fresh, &crate::plugin::hosts::asked(cfg), make).1.content
+}
 
 fn item(name: &str, content: &str) -> SnippetItem {
     SnippetItem { name: name.into(), content: content.into() }
@@ -25,18 +35,18 @@ fn approved(dir: &std::path::Path, mode: &str) -> Config {
 
 #[test]
 fn a_plugin_gives_its_snippets() {
-    let got = fetch(&spec(), &mut mock("ok"), &[CAP.into()]).unwrap().snippets;
+    let got = fetch(&spec(), &mut mock("ok"), &[CAP.into()], false).unwrap().snippets;
     assert_eq!(got.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["aliases", "basics.vim"]);
     assert_eq!(size(&got), "alias ll='ls -l'\n".len() + "set number\n".len());
 }
 
 #[test]
 fn a_name_that_is_not_valid_a_repeat_and_too_much_text_are_refused() {
-    assert!(fetch(&spec(), &mut mock("bad_name"), &[CAP.into()]).unwrap_err().contains("../x"));
-    assert!(fetch(&spec(), &mut mock("twice"), &[CAP.into()]).unwrap_err().contains("twice"));
-    let big = fetch(&spec(), &mut mock("big"), &[CAP.into()]).unwrap_err();
+    assert!(fetch(&spec(), &mut mock("bad_name"), &[CAP.into()], false).unwrap_err().contains("../x"));
+    assert!(fetch(&spec(), &mut mock("twice"), &[CAP.into()], false).unwrap_err().contains("twice"));
+    let big = fetch(&spec(), &mut mock("big"), &[CAP.into()], false).unwrap_err();
     assert!(big.contains(&MAX_BYTES.to_string()), "{big}");
-    assert!(fetch(&spec(), &mut mock("snippets_error"), &[CAP.into()]).unwrap_err().contains("no snippets"));
+    assert!(fetch(&spec(), &mut mock("snippets_error"), &[CAP.into()], false).unwrap_err().contains("no snippets"));
 }
 
 fn snips(items: Vec<SnippetItem>) -> Content {
@@ -87,22 +97,22 @@ fn a_damaged_file_and_a_name_that_is_not_valid_give_nothing() {
 fn a_refresh_that_gives_the_approved_text_changes_nothing() {
     let tmp = tempfile::tempdir().unwrap();
     let cfg = approved(tmp.path(), "ok");
-    let out = refresh_with(&cfg, tmp.path(), &mut |_, _| Box::new(mock("ok")));
+    let out = refresh_with(&cfg, tmp.path(), false, &mut |_, _| Box::new(mock("ok")));
     let found = out[0].1.as_ref().unwrap();
     assert_eq!((found.count, found.changed), (2, false));
-    assert_eq!(load(tmp.path())["inv"], Entry { content: fetch(&spec(), &mut mock("ok"), &all_caps()).unwrap(), changed: false });
+    assert_eq!(load(tmp.path())["inv"], Entry { content: fetch(&spec(), &mut mock("ok"), &all_caps(), false).unwrap(), changed: false });
 }
 
 #[test]
 fn a_refresh_that_gives_other_text_keeps_the_approved_text_and_marks_the_plugin() {
     let tmp = tempfile::tempdir().unwrap();
     let cfg = approved(tmp.path(), "ok");
-    let out = refresh_with(&cfg, tmp.path(), &mut |_, _| Box::new(mock("changed")));
+    let out = refresh_with(&cfg, tmp.path(), false, &mut |_, _| Box::new(mock("changed")));
     assert!(out[0].1.as_ref().unwrap().changed);
     assert_eq!(read(tmp.path(), "inv/aliases").as_deref(), Some("alias ll='ls -l'\n"), "the old text stays in use");
     assert!(load(tmp.path())["inv"].changed);
     // The old text comes back, and the mark goes.
-    refresh_with(&cfg, tmp.path(), &mut |_, _| Box::new(mock("ok")));
+    refresh_with(&cfg, tmp.path(), false, &mut |_, _| Box::new(mock("ok")));
     assert!(!load(tmp.path())["inv"].changed);
 }
 
@@ -110,11 +120,11 @@ fn a_refresh_that_gives_other_text_keeps_the_approved_text_and_marks_the_plugin(
 fn a_refresh_reports_a_plugin_that_fails_and_drops_a_plugin_that_is_off() {
     let tmp = tempfile::tempdir().unwrap();
     let mut cfg = approved(tmp.path(), "ok");
-    let out = refresh_with(&cfg, tmp.path(), &mut |_, _| Box::new(mock("crash")));
+    let out = refresh_with(&cfg, tmp.path(), false, &mut |_, _| Box::new(mock("crash")));
     assert!(out[0].1.is_err());
     assert_eq!(names(tmp.path()).len(), 2, "the approved text stays when the plugin is down");
     cfg.plugins.get_mut("inv").unwrap().enabled = false;
-    assert!(refresh_with(&cfg, tmp.path(), &mut |_, _| Box::new(mock("ok"))).is_empty());
+    assert!(refresh_with(&cfg, tmp.path(), false, &mut |_, _| Box::new(mock("ok"))).is_empty());
     assert!(names(tmp.path()).is_empty());
 }
 
@@ -185,23 +195,23 @@ fn both() -> Vec<String> {
 
 #[test]
 fn a_plugin_gives_its_profiles() {
-    let got = fetch(&spec(), &mut mock("ok"), &both()).unwrap().profiles;
+    let got = fetch(&spec(), &mut mock("ok"), &both(), false).unwrap().profiles;
     assert_eq!(got.len(), 1);
     assert_eq!((got[0].name.as_str(), got[0].prompt.as_deref(), got[0].title, got[0].marks), ("ops", Some("fino"), false, true));
-    assert!(fetch(&spec(), &mut mock("ok"), &[CAP.into()]).unwrap().profiles.is_empty(), "only what is approved is asked");
+    assert!(fetch(&spec(), &mut mock("ok"), &[CAP.into()], false).unwrap().profiles.is_empty(), "only what is approved is asked");
 }
 
 #[test]
 fn a_profile_with_a_bad_name_a_repeat_or_a_bad_snippet_name_is_refused() {
-    assert!(fetch(&spec(), &mut mock("bad_profile"), &both()).unwrap_err().contains("a b"));
-    assert!(fetch(&spec(), &mut mock("profile_twice"), &both()).unwrap_err().contains("twice"));
-    assert!(fetch(&spec(), &mut mock("profiles_error"), &both()).unwrap_err().contains("no profiles"));
+    assert!(fetch(&spec(), &mut mock("bad_profile"), &both(), false).unwrap_err().contains("a b"));
+    assert!(fetch(&spec(), &mut mock("profile_twice"), &both(), false).unwrap_err().contains("twice"));
+    assert!(fetch(&spec(), &mut mock("profiles_error"), &both(), false).unwrap_err().contains("no profiles"));
 }
 
 #[test]
 fn the_hash_follows_the_profiles() {
-    let a = fetch(&spec(), &mut mock("ok"), &both()).unwrap();
-    let b = fetch(&spec(), &mut mock("profile_changed"), &both()).unwrap();
+    let a = fetch(&spec(), &mut mock("ok"), &both(), false).unwrap();
+    let b = fetch(&spec(), &mut mock("profile_changed"), &both(), false).unwrap();
     assert_ne!(hash(&a), hash(&Content { profiles: b.profiles, ..a.clone() }));
     assert_ne!(hash(&a), hash(&Content { profiles: vec![], ..a }));
 }
@@ -244,7 +254,7 @@ fn a_profile_of_a_plugin_is_loaded_chosen_and_sent_but_never_saved() {
 fn a_refresh_marks_a_plugin_whose_profile_changed() {
     let tmp = tempfile::tempdir().unwrap();
     let cfg = approved(tmp.path(), "ok");
-    let out = refresh_with(&cfg, tmp.path(), &mut |_, _| Box::new(mock("profile_changed")));
+    let out = refresh_with(&cfg, tmp.path(), false, &mut |_, _| Box::new(mock("profile_changed")));
     let found = out[0].1.as_ref().unwrap();
     assert!(found.changed && found.profiles == 1);
     assert_eq!(super::profiles(tmp.path())["inv/ops"].snippets, ["inv/aliases", "inv/basics.vim"], "the approved profile stays");
@@ -264,24 +274,24 @@ fn all_caps() -> Vec<String> {
 
 #[test]
 fn a_plugin_gives_its_environments() {
-    let got = fetch(&spec(), &mut mock("ok"), &all_caps()).unwrap().envs;
+    let got = fetch(&spec(), &mut mock("ok"), &all_caps(), false).unwrap().envs;
     assert_eq!(got.len(), 1);
     assert_eq!((got[0].name.as_str(), got[0].color.as_str(), got[0].guard.as_slice()), ("prod", "red", ["rm -r*".to_string()].as_slice()));
-    assert!(fetch(&spec(), &mut mock("ok"), &both()).unwrap().envs.is_empty(), "only what is approved is asked");
+    assert!(fetch(&spec(), &mut mock("ok"), &both(), false).unwrap().envs.is_empty(), "only what is approved is asked");
 }
 
 #[test]
 fn an_environment_with_a_bad_name_a_repeat_or_a_long_text_is_refused() {
-    assert!(fetch(&spec(), &mut mock("bad_env"), &all_caps()).unwrap_err().contains("a b"));
-    assert!(fetch(&spec(), &mut mock("env_twice"), &all_caps()).unwrap_err().contains("twice"));
-    assert!(fetch(&spec(), &mut mock("env_long"), &all_caps()).unwrap_err().contains("too long"));
-    assert!(fetch(&spec(), &mut mock("envs_error"), &all_caps()).unwrap_err().contains("no envs"));
+    assert!(fetch(&spec(), &mut mock("bad_env"), &all_caps(), false).unwrap_err().contains("a b"));
+    assert!(fetch(&spec(), &mut mock("env_twice"), &all_caps(), false).unwrap_err().contains("twice"));
+    assert!(fetch(&spec(), &mut mock("env_long"), &all_caps(), false).unwrap_err().contains("too long"));
+    assert!(fetch(&spec(), &mut mock("envs_error"), &all_caps(), false).unwrap_err().contains("no envs"));
 }
 
 #[test]
 fn the_hash_follows_the_environments() {
-    let a = fetch(&spec(), &mut mock("ok"), &all_caps()).unwrap();
-    let b = fetch(&spec(), &mut mock("env_changed"), &all_caps()).unwrap();
+    let a = fetch(&spec(), &mut mock("ok"), &all_caps(), false).unwrap();
+    let b = fetch(&spec(), &mut mock("env_changed"), &all_caps(), false).unwrap();
     assert_ne!(hash(&a), hash(&Content { envs: b.envs, ..a.clone() }));
     assert_ne!(hash(&a), hash(&Content { envs: vec![], ..a }));
 }
@@ -315,7 +325,7 @@ fn an_environment_of_a_plugin_tags_a_host_asks_to_confirm_and_is_never_saved() {
 fn a_refresh_marks_a_plugin_whose_environment_changed() {
     let tmp = tempfile::tempdir().unwrap();
     let cfg = approved(tmp.path(), "ok");
-    let out = refresh_with(&cfg, tmp.path(), &mut |_, _| Box::new(mock("env_changed")));
+    let out = refresh_with(&cfg, tmp.path(), false, &mut |_, _| Box::new(mock("env_changed")));
     assert!(out[0].1.as_ref().unwrap().changed);
     assert_eq!(super::envs(tmp.path())["inv/prod"].guard, ["rm -r*"], "the approved environment stays");
 }
@@ -325,5 +335,5 @@ fn the_review_lists_the_environments_and_what_they_guard() {
     let mut cfg = Config::default();
     cfg.plugins.insert("inv".into(), PluginSpec { command: vec!["x".into()], ..PluginSpec::default() });
     let text = show(&review(&cfg, "inv", &mut mock("ok")).unwrap());
-    assert!(text.contains("inv/prod") && text.contains("confirm") && text.contains("it asks before these commands: rm -r*"), "{text}");
+    assert!(text.contains("inv/prod") && text.contains("confirm") && text.contains("Asks before these commands: rm -r*"), "{text}");
 }
