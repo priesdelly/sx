@@ -129,6 +129,12 @@ impl App {
         let desc_style = Style::new().add_modifier(Modifier::DIM);
         let toggle = ("F2", if self.mouse { "select text" } else { "mouse" });
         let mut hints = hints.to_vec();
+        // On the Hosts page `Esc` clears a search first, and quits only when the box is empty.
+        if matches!(self.mode, Mode::Normal) && self.tab == Tab::Hosts && !self.filter_text().is_empty() {
+            for hint in hints.iter_mut().filter(|h| h.0 == "Esc") {
+                hint.1 = "clear";
+            }
+        }
         if !matches!(self.mode, Mode::Input(..) | Mode::HostSnippets(_) | Mode::HostForm(_) | Mode::OptionsPicker(_) | Mode::PluginForm(_)) {
             hints.push(toggle);
         }

@@ -2687,6 +2687,17 @@ fn the_list_pages_use_ctrl_keys_and_plain_letters_do_nothing() {
 }
 
 #[test]
+fn the_hosts_footer_says_what_esc_does_with_and_without_a_search() {
+    let (_t, mut app) = app();
+    assert!(squash(&render(&mut app)).contains("Esc quit"));
+    typed(&mut app, "alp");
+    let typing = squash(&render(&mut app));
+    assert!(typing.contains("Esc clear") && !typing.contains("Esc quit") && typing.contains("F2"), "{typing}");
+    key(&mut app, KeyCode::Esc);
+    assert!(squash(&render(&mut app)).contains("Esc quit"), "an empty search quits again");
+}
+
+#[test]
 fn the_footer_shows_tab_on_every_page_and_esc_goes_back_one_pane_in_profiles() {
     let (_t, mut app) = app();
     let hosts = render(&mut app);
