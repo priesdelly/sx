@@ -70,11 +70,21 @@ pub fn list_snippets(dir: &Path) -> Vec<String> {
             }
         })
         .collect();
+    names.extend(crate::plugin::content::names(dir));
     names.sort();
     names
 }
 
+/// The plugin that a snippet comes from: its name is `<plugin>/<snippet>`. Such a snippet is
+/// read-only.
+pub fn snippet_plugin(name: &str) -> Option<&str> {
+    name.split_once('/').map(|(plugin, _)| plugin)
+}
+
 pub fn read_snippet(dir: &Path, name: &str) -> io::Result<String> {
+    if snippet_plugin(name).is_some() {
+        return crate::plugin::content::read(dir, name).ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "the plugin snippet is not there"));
+    }
     fs::read_to_string(snippets_dir(dir).join(snippet_file(name)))
 }
 
@@ -202,6 +212,9 @@ pub fn write_snippet(dir: &Path, name: &str, text: &str) -> io::Result<()> {
 }
 
 pub fn delete_snippet(dir: &Path, name: &str) -> io::Result<()> {
+    if snippet_plugin(name).is_some() {
+        return Err(io::Error::new(io::ErrorKind::PermissionDenied, "a snippet of a plugin is read-only, copy it to change it"));
+    }
     fs::remove_file(snippets_dir(dir).join(snippet_file(name)))
 }
 
@@ -649,7 +662,7 @@ fn build_rc_with(
     env: Option<(&str, &super::Env)>,
     truecolor: bool,
 ) -> String {
-    let Some(p) = cfg.profiles.get(profile) else { return String::new() };
+    let Some(p) = cfg.profile(profile) else { return String::new() };
     let mut out = String::new();
     let wanted = |n: &String| (p.snippets.contains(n) && !without.contains(n)) || extra.contains(n);
     // Every vim snippet is joined into one config, and every tmux snippet into one, because the

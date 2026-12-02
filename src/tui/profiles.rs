@@ -11,7 +11,15 @@ const NERD_FONT_URL: &str = "https://github.com/ryanoasis/nerd-fonts#patched-fon
 
 impl App {
     pub(super) fn profile_names(&self) -> Vec<String> {
-        self.cfg.profiles.keys().cloned().collect()
+        self.cfg.profiles.keys().chain(self.cfg.plugin_profiles.keys()).cloned().collect()
+    }
+
+    /// True, with a message, when the selected profile comes from a plugin. It cannot be changed.
+    pub(super) fn profile_readonly(&mut self) -> bool {
+        let Some(p) = self.selected_profile().filter(|p| !self.cfg.profiles.contains_key(p)) else { return false };
+        let plugin = p.split('/').next().unwrap_or_default();
+        self.fail(format!("{p} is read-only, it comes from the plugin {plugin}. Ctrl-Y makes a copy you can change"));
+        true
     }
 
     pub(super) fn selected_profile(&self) -> Option<String> {
@@ -36,7 +44,7 @@ impl App {
 
     /// Row in the prompt list for the selected profile: 0 = server's own prompt, then one per theme.
     pub(super) fn prompt_index(&self) -> usize {
-        let theme = self.selected_profile().and_then(|p| self.cfg.profiles.get(&p)?.prompt.clone());
+        let theme = self.selected_profile().and_then(|p| self.cfg.profile(&p)?.prompt.clone());
         let names = self.theme_names();
         theme.and_then(|t| names.iter().position(|n| *n == t)).map_or(0, |i| i + 1)
     }
@@ -54,12 +62,15 @@ impl App {
     /// theme always, and the ones it lists.
     fn theme_offered(&self, row: usize) -> bool {
         let name = row.checked_sub(1).and_then(|t| self.theme_names().get(t).cloned());
-        let (Some(name), Some(p)) = (name, self.selected_profile().and_then(|p| self.cfg.profiles.get(&p))) else { return false };
+        let (Some(name), Some(p)) = (name, self.selected_profile().and_then(|p| self.cfg.profile(&p))) else { return false };
         p.prompt.as_deref() == Some(name.as_str()) || p.themes.contains(&name)
     }
 
     /// Adds the theme of a prompt row to what `sx-theme` offers on the server, or removes it.
     pub(super) fn toggle_offered(&mut self, row: usize) {
+        if self.profile_readonly() {
+            return;
+        }
         let Some(profile) = self.selected_profile() else { return };
         let Some(name) = row.checked_sub(1).and_then(|t| self.theme_names().get(t).cloned()) else { return };
         if self.cfg.profiles.get(&profile).is_some_and(|p| p.prompt.as_deref() == Some(name.as_str())) {
@@ -71,6 +82,9 @@ impl App {
 
     /// Picks a prompt row for the selected profile and saves it.
     pub(super) fn set_prompt_index(&mut self, i: usize) {
+        if self.profile_readonly() {
+            return;
+        }
         let Some(profile) = self.selected_profile() else { return };
         let theme = i.checked_sub(1).and_then(|t| self.theme_names().get(t).cloned());
         self.cfg.set_prompt(&profile, theme.as_deref());
@@ -88,6 +102,9 @@ impl App {
 
     /// Uses the row under the cursor as the prompt of the selected profile.
     pub(super) fn apply_prompt(&mut self) {
+        if self.profile_readonly() {
+            return;
+        }
         let row = self.prompt_cursor_row();
         self.set_prompt_index(row);
         let name = self.theme_names().get(row.wrapping_sub(1)).cloned();
@@ -96,15 +113,21 @@ impl App {
 
     /// Opens the selected prompt theme for editing in the Snippets tab. A built-in theme is first
     /// copied to `<name>.prompt` (or `my-prompt.prompt` for "server's own"), and the profile then
-    /// uses the copy.
+    /// uses the copy. A prompt from a plugin is read-only, so it is copied the same way.
     pub(super) fn edit_prompt(&mut self) {
+        if self.profile_readonly() {
+            return;
+        }
         let Some(profile) = self.selected_profile() else { return };
         let names = self.theme_names();
         let current = self.prompt_cursor_row().checked_sub(1).and_then(|i| names.get(i).cloned());
         let target = match current {
-            Some(n) if config::is_prompt_snippet(&n) => n,
+            Some(n) if config::is_prompt_snippet(&n) && config::snippet_plugin(&n).is_none() => n,
             other => {
-                let base = other.clone().unwrap_or_else(|| "my-prompt".to_string());
+                let base = other
+                    .as_deref()
+                    .map(|n| n.rsplit('/').next().unwrap_or(n).trim_end_matches(".prompt").to_string())
+                    .unwrap_or_else(|| "my-prompt".to_string());
                 // A theme that draws symbols keeps saying so in the copy, in its front matter.
                 let text = config::theme_ps1(&self.dir, other.as_deref().unwrap_or(prompt::DEFAULT_THEME))
                     .map(|ps1| {
@@ -171,6 +194,9 @@ impl App {
     }
 
     pub(super) fn toggle_checked(&mut self) {
+        if self.profile_readonly() {
+            return;
+        }
         let items = self.grid_items();
         let (Some(profile), Some(snippet)) = (self.selected_profile(), self.chk_state.selected().and_then(|i| items.get(i).cloned())) else {
             return;
@@ -182,6 +208,9 @@ impl App {
     /// Turns the window title (`marks` false) or the prompt marks (`marks` true) on or off for the
     /// selected profile.
     pub(super) fn toggle_terminal(&mut self, marks: bool) {
+        if self.profile_readonly() {
+            return;
+        }
         let Some(profile) = self.selected_profile() else { return };
         if let Some(p) = self.cfg.profiles.get_mut(&profile) {
             if marks {
@@ -267,7 +296,7 @@ impl App {
         if self.global_nav(k) {
             return;
         }
-        let len = self.cfg.profiles.len();
+        let len = self.profile_names().len();
         match k.code {
             KeyCode::Up => Self::move_sel(&mut self.prof_state, len, -1),
             KeyCode::Down => Self::move_sel(&mut self.prof_state, len, 1),
@@ -278,10 +307,14 @@ impl App {
             KeyCode::Char('n') if ctrl => self.mode = Mode::Input(InputKind::NewProfile, String::new()),
             KeyCode::Char('y') if ctrl => {
                 if let Some(p) = self.selected_profile() {
-                    self.mode = Mode::Input(InputKind::DuplicateProfile(p.clone()), format!("{p}-copy"));
+                    let base = p.rsplit('/').next().unwrap_or(&p).to_string();
+                    self.mode = Mode::Input(InputKind::DuplicateProfile(p.clone()), format!("{base}-copy"));
                 }
             }
             KeyCode::Char('d') if ctrl => {
+                if self.profile_readonly() {
+                    return;
+                }
                 if let Some(p) = self.selected_profile() {
                     self.mode = Mode::Confirm(Pending::Profile(p));
                 }
@@ -314,7 +347,7 @@ impl App {
                     self.move_prompt(d);
                 }
             } else {
-                let len = self.cfg.profiles.len();
+                let len = self.profile_names().len();
                 Self::move_sel(&mut self.prof_state, len, d);
             }
             return;
@@ -324,7 +357,7 @@ impl App {
         }
         if inside(plist, x, y) {
             let i = self.prof_state.offset() + (y - plist.y) as usize;
-            if i < self.cfg.profiles.len() {
+            if i < self.profile_names().len() {
                 self.prof_state.select(Some(i));
                 self.prof_focus = ProfFocus::List;
             }
@@ -372,22 +405,26 @@ impl App {
         let [left, term_a, size_a] =
             Layout::vertical([Constraint::Min(3), Constraint::Length(4), Constraint::Length(3)]).areas(left_a);
 
-        let block = Block::bordered().title(" Profiles ");
+        let mut block = Block::bordered().title(" Profiles ");
+        if self.selected_profile().is_some_and(|p| !self.cfg.profiles.contains_key(&p)) {
+            block = block.title_bottom(Line::styled(" read-only, ^Y copies ", Style::new().fg(Color::Yellow)));
+        }
         let prof_inner = block.inner(left);
         self.hits.prof_list = prof_inner;
         let items: Vec<ListItem> = self
-            .cfg
-            .profiles
-            .keys()
+            .profile_names()
+            .iter()
             .map(|p| {
                 let mark = if *p == self.cfg.default_profile { " *" } else { "" };
-                ListItem::new(format!("{p}{mark}"))
+                let own = self.cfg.profiles.contains_key(p);
+                let plugin_mark = if own { "" } else { PLUGIN_MARK };
+                ListItem::new(Span::styled(format!("{plugin_mark}{p}{mark}"), if own { Style::new() } else { Style::new().fg(Color::Cyan) }))
             })
             .collect();
         let list = List::new(items).block(block).highlight_style(Style::new().add_modifier(Modifier::REVERSED));
         f.render_stateful_widget(list, left, &mut self.prof_state);
         let bar_a = Rect { x: left.x, width: left.width, ..prof_inner };
-        Self::scrollbar(f, bar_a, self.cfg.profiles.len(), self.prof_state.offset());
+        Self::scrollbar(f, bar_a, self.profile_names().len(), self.prof_state.offset());
 
         let profile = self.selected_profile();
         self.draw_terminal_switches(f, term_a, profile.as_deref());
@@ -417,7 +454,7 @@ impl App {
         self.hits.chk_list = inner;
 
         // Grid, filled down each column then on to the next: as many columns as fit.
-        let selected = profile.as_ref().and_then(|p| self.cfg.profiles.get(p)).cloned().unwrap_or_default();
+        let selected = profile.as_ref().and_then(|p| self.cfg.profile(p)).cloned().unwrap_or_default();
         let items = self.grid_items();
         let name_w = items.iter().map(|s| s.chars().count()).max().unwrap_or(0);
         let colw = (name_w + 4 + 2).min(inner.width.max(1) as usize).max(1);
@@ -484,7 +521,7 @@ impl App {
         let inner = block.inner(area);
         f.render_widget(block, area);
         self.hits.prof_term = inner;
-        let p = profile.and_then(|p| self.cfg.profiles.get(p)).cloned().unwrap_or_default();
+        let p = profile.and_then(|p| self.cfg.profile(p)).cloned().unwrap_or_default();
         let row = |on: bool, label: &str| {
             let mark = Style::new().fg(if on { Color::Green } else { Color::DarkGray });
             Line::from(vec![Span::styled(if on { "[x] " } else { "[ ] " }, mark), Span::raw(label.to_string())])

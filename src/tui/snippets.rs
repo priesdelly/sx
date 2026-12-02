@@ -74,6 +74,13 @@ impl App {
         self.snippets.get(self.snip_state.selected()?).cloned()
     }
 
+    /// Says why the open snippet cannot be edited, when it comes from a plugin. A copy can be edited.
+    fn refuse_plugin_edit(&mut self) -> bool {
+        let Some(plugin) = self.editor_name.as_deref().and_then(config::snippet_plugin).map(String::from) else { return false };
+        self.fail(format!("read-only, it comes from the plugin {plugin}: copy it with Ctrl-Y to change it"));
+        true
+    }
+
     pub(super) fn load_editor(&mut self) {
         match self.selected_snippet() {
             Some(name) => {
@@ -183,16 +190,24 @@ impl App {
                     self.pick_snippet(i);
                 }
             }
-            KeyCode::Enter | KeyCode::Right if self.editor_name.is_some() => self.editor_focus = true,
+            KeyCode::Enter | KeyCode::Right if self.editor_name.is_some() => {
+                if !self.refuse_plugin_edit() {
+                    self.editor_focus = true;
+                }
+            }
             KeyCode::Char('n') if ctrl => self.mode = Mode::Input(InputKind::NewSnippet, String::new()),
             KeyCode::Char('y') if ctrl => {
                 if let Some(name) = self.selected_snippet() {
-                    self.mode = Mode::Input(InputKind::DuplicateSnippet(name.clone()), format!("{name}-copy"));
+                    let base = name.rsplit('/').next().unwrap_or(&name).to_string();
+                    self.mode = Mode::Input(InputKind::DuplicateSnippet(name), format!("{base}-copy"));
                 }
             }
             KeyCode::Char('d') if ctrl => {
                 if let Some(name) = self.selected_snippet() {
-                    self.mode = Mode::Confirm(Pending::Snippet(name));
+                    match config::snippet_plugin(&name) {
+                        Some(plugin) => self.fail(format!("it comes from the plugin {plugin}: remove or disable the plugin instead")),
+                        None => self.mode = Mode::Confirm(Pending::Snippet(name)),
+                    }
                 }
             }
             // With unsaved changes the question comes first, and the quit follows the answer.
@@ -260,7 +275,7 @@ impl App {
                 self.editor_focus = false;
                 self.pick_snippet(i);
             }
-        } else if inside(ed, x, y) && self.editor_name.is_some() {
+        } else if inside(ed, x, y) && self.editor_name.is_some() && !self.refuse_plugin_edit() {
             self.editor_focus = true;
             self.editor.click((x - ed.x) as usize, (y - ed.y) as usize);
             self.text_drag = Some(TextDrag::Snippet);
@@ -273,10 +288,15 @@ impl App {
         let block = Block::bordered().title(" Snippets ");
         let inner = block.inner(left);
         self.hits.snip_list = inner;
-        let items: Vec<ListItem> = self.snippets.iter().map(|s| ListItem::new(s.clone()).style(Style::new().fg(kind_color(s)))).collect();
-        let list = List::new(items)
-            .block(block)
-            .highlight_style(Style::new().add_modifier(Modifier::REVERSED));
+        let items: Vec<ListItem> = self
+            .snippets
+            .iter()
+            .map(|s| {
+                let text = if config::snippet_plugin(s).is_some() { format!("{PLUGIN_MARK}{s}") } else { s.clone() };
+                ListItem::new(text).style(Style::new().fg(kind_color(s)))
+            })
+            .collect();
+        let list = List::new(items).block(block).highlight_style(Style::new().add_modifier(Modifier::REVERSED));
         f.render_stateful_widget(list, left, &mut self.snip_state);
         let bar_a = Rect { x: left.x, width: left.width, ..inner };
         Self::scrollbar(f, bar_a, self.snippets.len(), self.snip_state.offset());
@@ -289,6 +309,7 @@ impl App {
             Layout::vertical([Constraint::Min(5), Constraint::Length(preview_h)]).areas(right);
 
         let title = match &self.editor_name {
+            Some(n) if config::snippet_plugin(n).is_some() => format!(" {n} (read-only, from a plugin) "),
             Some(n) if self.editor.dirty => format!(" {} (modified) ", config::snippet_file(n)),
             Some(n) => format!(" {} ", config::snippet_file(n)),
             None => " no snippet: press Ctrl-N to create one ".to_string(),

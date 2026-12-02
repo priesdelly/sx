@@ -14,6 +14,7 @@ use std::{env, fs, io};
 
 use serde::{Deserialize, Serialize};
 
+use crate::plugin::PluginSpec;
 use crate::prompt;
 
 mod envs;
@@ -252,6 +253,21 @@ pub struct Config {
     pub envs: BTreeMap<String, Env>,
     #[serde(default)]
     pub hosts: BTreeMap<String, HostPrefs>,
+    /// Programs that give sx hosts, snippets and more, see `docs/plugins.md`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub plugins: BTreeMap<String, PluginSpec>,
+    /// The order in which the plugins run. Each plugin gets the list that the one before it made.
+    /// A plugin that is not here runs after those that are, in alphabetical order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub plugin_order: Vec<String>,
+    /// The profiles that plugins give, named `<plugin>/<name>`. They are read-only and are not saved
+    /// here: `load` reads them from what the user approved.
+    #[serde(skip)]
+    pub plugin_profiles: BTreeMap<String, Profile>,
+    /// The environments that plugins give, named `<plugin>/<name>`. Like the profiles, they are
+    /// read-only and are not saved here.
+    #[serde(skip)]
+    pub plugin_envs: BTreeMap<String, Env>,
 }
 
 fn default_profile_name() -> String {
@@ -268,6 +284,10 @@ impl Default for Config {
             profiles: BTreeMap::new(),
             envs: BTreeMap::new(),
             hosts: BTreeMap::new(),
+            plugins: BTreeMap::new(),
+            plugin_order: Vec::new(),
+            plugin_profiles: BTreeMap::new(),
+            plugin_envs: BTreeMap::new(),
         }
     }
 }
@@ -301,7 +321,7 @@ pub(super) fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
     })
 }
 
-fn is_valid_name(name: &str) -> bool {
+pub(crate) fn is_valid_name(name: &str) -> bool {
     !name.is_empty()
         && name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
         && !name.starts_with('.')
@@ -309,12 +329,20 @@ fn is_valid_name(name: &str) -> bool {
 
 impl Config {
     pub fn load(dir: &Path) -> io::Result<Config> {
-        match fs::read_to_string(dir.join("config.toml")) {
-            Ok(text) => toml::from_str(&text)
-                .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, format!("config.toml: {e}"))),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Config::default()),
-            Err(e) => Err(e),
-        }
+        let mut cfg = match fs::read_to_string(dir.join("config.toml")) {
+            Ok(text) => toml::from_str::<Config>(&text)
+                .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, format!("config.toml: {e}")))?,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Config::default(),
+            Err(e) => return Err(e),
+        };
+        cfg.plugin_profiles = crate::plugin::content::profiles(dir);
+        cfg.plugin_envs = crate::plugin::content::envs(dir);
+        Ok(cfg)
+    }
+
+    /// A profile of the user, or one that a plugin gives.
+    pub fn profile(&self, name: &str) -> Option<&Profile> {
+        self.profiles.get(name).or_else(|| self.plugin_profiles.get(name))
     }
 
     pub fn save(&self, dir: &Path) -> io::Result<()> {
@@ -329,14 +357,14 @@ impl Config {
         let chosen = self.hosts.get(host).and_then(|h| h.profile.as_deref());
         match chosen {
             Some(PROFILE_OFF) => None,
-            Some(name) if self.profiles.contains_key(name) => Some(name),
+            Some(name) if self.profile(name).is_some() => Some(name),
             _ => Some(self.default_profile.as_str()),
         }
     }
 
     /// All choosable profile values for a host: off first, then every profile.
     pub fn profile_choices(&self) -> Vec<String> {
-        std::iter::once(PROFILE_OFF.to_string()).chain(self.profiles.keys().cloned()).collect()
+        std::iter::once(PROFILE_OFF.to_string()).chain(self.profiles.keys().chain(self.plugin_profiles.keys()).cloned()).collect()
     }
 
     /// Moves a host's profile to the next/previous choice.
@@ -401,7 +429,7 @@ impl Config {
 
     /// Copies a profile's snippets and prompt under a new name. Hosts keep pointing at the original.
     pub fn duplicate_profile(&mut self, from: &str, to: &str) -> Result<(), String> {
-        let source = self.profiles.get(from).cloned().ok_or_else(|| format!("no profile {from}"))?;
+        let source = self.profile(from).cloned().ok_or_else(|| format!("no profile {from}"))?;
         self.add_profile(to)?;
         self.profiles.insert(to.to_string(), source);
         Ok(())

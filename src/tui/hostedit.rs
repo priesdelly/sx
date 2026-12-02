@@ -712,7 +712,7 @@ impl App {
 }
 
 /// The text of a one-line field as spans, scrolled by the editor and with the selection in reverse.
-fn field_spans(e: &Editor) -> Vec<Span<'static>> {
+pub(super) fn field_spans(e: &Editor) -> Vec<Span<'static>> {
     let text: String = e.lines[0].chars().skip(e.left).collect();
     let line = Line::from(vec![Span::raw(text)]);
     match e.selected_cols(0) {
@@ -842,6 +842,7 @@ impl App {
         let area = match self.mode {
             Mode::HostForm(_) => self.hits.form_area,
             Mode::OptionsPicker(_) => self.hits.picker_area,
+            Mode::PluginForm(_) => self.hits.form_area,
             Mode::HostSnippets(_) => self.hits.extras_area,
             _ => {
                 self.popup_drag = None;
