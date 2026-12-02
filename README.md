@@ -124,6 +124,8 @@ It reads them from `~/.ssh/config` and `~/.ssh/known_hosts`, and the `source` co
 
 Type to filter the list, and press `Enter` to connect to the selected host.
 Type `user@web` to filter on `web` and connect as `user`.
+`Esc` first clears the host part and keeps `user@`.
+A second `Esc` clears the whole search.
 You can also type a host that is not in the list, and connect to it directly.
 
 ![The Hosts page](demo/screens/hosts.png)

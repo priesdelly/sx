@@ -2004,6 +2004,19 @@ fn a_typed_user_at_host_picks_the_matching_host_and_the_user() {
 }
 
 #[test]
+fn esc_clears_the_host_of_a_user_at_host_search_first() {
+    let (_t, mut app) = app();
+    typed(&mut app, "root@bet");
+    key(&mut app, KeyCode::Esc);
+    assert_eq!(app.filter_text(), "root@");
+    key(&mut app, KeyCode::Esc);
+    assert_eq!(app.filter_text(), "");
+    typed(&mut app, "bet");
+    key(&mut app, KeyCode::Esc);
+    assert_eq!(app.filter_text(), "", "no user: one Esc clears all");
+}
+
+#[test]
 fn text_with_spaces_or_no_user_is_not_a_user_at_host_search() {
     let (_t, mut app) = app();
     typed(&mut app, "-p 22 me@new.host");
