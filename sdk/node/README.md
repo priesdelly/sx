@@ -5,6 +5,42 @@ The package has the types of every message of the plugin protocol, and the code 
 You write only the logic.
 The guide for plugin authors is `docs/plugins.md` in the sx repository.
 
+## MessagePack
+
+The messages are JSON, and that needs nothing more.
+To send them as MessagePack, set `encoding: "msgpack"` and install one more package.
+The SDK has no MessagePack code of its own.
+Both packages below are optional peer dependencies, so a plugin that uses JSON installs neither.
+
+- `@msgpack/msgpack`
+  - Pros: it is written in TypeScript, it has builds for ES modules and for CommonJS, and it supports MessagePack extensions and timestamps.
+  - Cons: it is bigger, about 900 KB on disk with both builds and the sources.
+- `notepack.io`
+  - Pros: it is small, about 90 KB on disk, and it describes itself as fast.
+    This README did not measure that.
+  - Cons: it has a CommonJS build only. `import` still works, but a bundler or Node loads it as CommonJS.
+
+Both have no dependencies, include their types, and work the same with the SDK.
+The messages of sx need only maps, lists, text, numbers and booleans, so the extra features of `@msgpack/msgpack` are not needed.
+Pick one by size and by what your project already uses.
+
+```sh
+pnpm add @msgpack/msgpack
+pnpm add notepack.io
+```
+
+The SDK uses `@msgpack/msgpack` first, and `notepack.io` when it is not installed.
+To choose one yourself, pass the module:
+
+```ts
+import * as msgpack from "@msgpack/msgpack";
+
+await runStdio(plugin, { msgpack });
+```
+
+`msgpackCodec` wraps either package, so the plugin code is the same, and it leaves out the fields that are `undefined`, as JSON does.
+If sx does not offer `msgpack`, the messages stay JSON.
+
 ## A plugin
 
 ```ts
@@ -81,28 +117,6 @@ await serveWebSocket(plugin, { port: 8765, token: process.env["PLUGIN_TOKEN"] })
 This needs the package `ws` (`pnpm add ws`).
 The server listens on this machine only, unless you pass `host`.
 Add it with `sx plugin add --url ws://127.0.0.1:8765`.
-
-## MessagePack
-
-Set `encoding: "msgpack"`, and install one of these packages:
-
-```sh
-pnpm add @msgpack/msgpack
-pnpm add notepack.io
-```
-
-Both are optional peer dependencies, and the SDK finds the one that is installed.
-To choose one, pass the module:
-
-```ts
-import * as msgpack from "@msgpack/msgpack";
-
-await runStdio(plugin, { msgpack });
-```
-
-`msgpackCodec` is the wrapper for both packages.
-It gives them the same input and output, and it leaves out a field that is `undefined`, as JSON does.
-If sx does not offer `msgpack`, the messages stay JSON.
 
 ## Test a plugin
 
