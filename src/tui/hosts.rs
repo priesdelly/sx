@@ -105,12 +105,17 @@ pub(super) fn fuzzy(needle: &str, hay: &str) -> bool {
     fuzzy_positions(needle, hay).is_some()
 }
 
-/// The char positions in `hay` that a subsequence match of `needle` uses, taking the first
-/// occurrence of each char in turn. `None` when `needle` does not match.
+/// The char positions in `hay` that a match of `needle` uses: the first run of `needle` as a whole,
+/// else a subsequence taking the first occurrence of each char in turn. `None` when `needle` does not match.
 pub(super) fn fuzzy_positions(needle: &str, hay: &str) -> Option<Vec<usize>> {
     let same = |a: char, b: char| a == b || a.to_lowercase().eq(b.to_lowercase());
-    let mut at = hay.chars().enumerate();
-    needle.chars().map(|n| at.find(|&(_, h)| same(h, n)).map(|(i, _)| i)).collect()
+    let (needle, hay): (Vec<char>, Vec<char>) = (needle.chars().collect(), hay.chars().collect());
+    let run = (0..hay.len()).find(|&s| s + needle.len() <= hay.len() && needle.iter().zip(&hay[s..]).all(|(&n, &h)| same(h, n)));
+    if let Some(start) = run {
+        return Some((start..start + needle.len()).collect());
+    }
+    let mut at = hay.into_iter().enumerate();
+    needle.into_iter().map(|n| at.find(|&(_, h)| same(h, n)).map(|(i, _)| i)).collect()
 }
 
 /// `text` cut to `width` columns, as spans where the chars at `marked` (char positions in `text`) stand out.
