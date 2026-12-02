@@ -4,6 +4,7 @@
   "description": "An example plugin for sx that is a WebSocket server",
   "private": true,
   "type": "module",
+  "packageManager": "pnpm@11.9.0",
   "engines": {
     "node": ">=22.18"
   },
@@ -13,11 +14,11 @@
     "check": "tsc"
   },
   "dependencies": {
+    "sx-plugin-sdk": "link:../../../../sdk/node",
     "ws": "^8.18.0"
   },
   "devDependencies": {
     "@types/node": "^22.18.0",
-    "@types/ws": "^8.5.0",
     "typescript": "^5.9.0"
   }
 }

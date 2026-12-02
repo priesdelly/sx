@@ -15,19 +15,13 @@ You need [uv](https://docs.astral.sh/uv/). It installs the one dependency, `webs
 
    It listens on `ws://127.0.0.1:8765`. The variable `PORT` changes the port.
 
-2. In another terminal, add the plugin by its URL:
+2. In another terminal, add the plugin by its URL. sx shows what the plugin offers and asks you to allow it:
 
    ```sh
-   sx plugin add example --url ws://127.0.0.1:8765
+   sx plugin add --url ws://127.0.0.1:8765
    ```
 
-3. Turn it on. sx shows what the plugin offers and asks you to approve it:
-
-   ```sh
-   sx plugin enable example
-   ```
-
-4. Open `sx`. The host `example1` is in the host list, and the snippet is in the Snippets page.
+3. Open `sx`. The host `example1` is in the host list, and the snippet is in the Snippets page.
 
 ## With a token
 
@@ -37,15 +31,13 @@ You need [uv](https://docs.astral.sh/uv/). It installs the one dependency, `webs
    PLUGIN_TOKEN=secret uv run main.py
    ```
 
-2. Give sx the same token in a variable, and name that variable when you add the plugin:
+2. Add the plugin with the same token. In the TUI, type it in the Token field:
 
    ```sh
-   export EXAMPLE_TOKEN=secret
-   sx plugin add example --url ws://127.0.0.1:8765 --token-env EXAMPLE_TOKEN
+   sx plugin add --url ws://127.0.0.1:8765 --token secret
    ```
 
-sx sends the token as `Authorization: Bearer <token>`. It never saves the token.
-The variable must be set each time sx runs the plugin.
+sx sends the token as `Authorization: Bearer <token>`.
+sx saves the token in `config.toml`, sealed with a key that it makes.
 
-`sx plugin init python websocket` writes this folder.
 The guide is `docs/plugins.md` in the sx repository.

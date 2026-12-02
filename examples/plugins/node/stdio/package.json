@@ -4,6 +4,7 @@
   "description": "An example plugin for sx",
   "private": true,
   "type": "module",
+  "packageManager": "pnpm@11.9.0",
   "engines": {
     "node": ">=22.18"
   },
@@ -15,5 +16,8 @@
   "devDependencies": {
     "@types/node": "^22.18.0",
     "typescript": "^5.9.0"
+  },
+  "dependencies": {
+    "sx-plugin-sdk": "link:../../../../sdk/node"
   }
 }

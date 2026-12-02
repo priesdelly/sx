@@ -39,7 +39,7 @@ fn a_server_example_has_a_url_and_a_command_that_starts_the_server() {
         let e = find(language, Some("websocket")).unwrap();
         assert_eq!(e.url, Some("ws://127.0.0.1:8765"), "{language}");
         assert!(crate::plugin::spec::check_url(e.url.unwrap()).is_ok(), "{language} is a URL that sx accepts");
-        assert!(e.files.iter().any(|(_, text)| text.contains("sx plugin add example --url")), "{language} tells how to add it");
+        assert!(e.files.iter().any(|(_, text)| text.contains("sx plugin add --url")), "{language} tells how to add it");
         assert!(e.files.iter().all(|(_, text)| !text.contains("require(") && !text.contains("module.exports")), "{language} has no CommonJS");
         assert!(!(e.command)(folder).is_empty());
     }
@@ -70,12 +70,16 @@ fn usable(e: &Example) -> bool {
     match e.language {
         "python" => output("uv").is_some(),
         // Node runs a TypeScript file as it is from 22.18, and from 23.6.
-        _ => output("node").is_some_and(|o| {
-            let text = String::from_utf8_lossy(&o.stdout).trim().trim_start_matches('v').to_string();
-            let mut parts = text.split('.').filter_map(|p| p.parse::<u32>().ok());
-            let (major, minor) = (parts.next().unwrap_or(0), parts.next().unwrap_or(0));
-            major >= 24 || (major == 23 && minor >= 6) || (major == 22 && minor >= 18)
-        }),
+        // The example uses the SDK of the repository: `pnpm install` in the example, after a build of the SDK.
+        _ => {
+            e.dir().join("node_modules").join("sx-plugin-sdk").join("dist").join("index.js").exists()
+                && output("node").is_some_and(|o| {
+                    let text = String::from_utf8_lossy(&o.stdout).trim().trim_start_matches('v').to_string();
+                    let mut parts = text.split('.').filter_map(|p| p.parse::<u32>().ok());
+                    let (major, minor) = (parts.next().unwrap_or(0), parts.next().unwrap_or(0));
+                    major >= 24 || (major == 23 && minor >= 6) || (major == 22 && minor >= 18)
+                })
+        }
     }
 }
 
@@ -131,8 +135,43 @@ fn a_second_run_does_not_add_the_host_twice() {
 fn every_example_has_a_readme_that_says_how_to_add_it() {
     for e in &EXAMPLES {
         let (_, text) = e.files.iter().find(|(n, _)| *n == "README.md").unwrap_or_else(|| panic!("{} {} has a README", e.language, e.transport));
-        let add = if e.url.is_some() { "sx plugin add example --url ws://127.0.0.1:8765" } else { "sx plugin add example -- " };
-        assert!(text.contains(add) && text.contains("sx plugin enable example"), "{} {}", e.language, e.transport);
-        assert_eq!(text.contains("--token-env"), e.url.is_some(), "only a server has a token");
+        let add = if e.url.is_some() { "sx plugin add --url ws://127.0.0.1:8765" } else { "sx plugin add -- " };
+        assert!(text.contains(add) && !text.contains("sx plugin enable"), "{} {}", e.language, e.transport);
+        assert_eq!(text.contains("--token"), e.url.is_some(), "only a server has a token");
+    }
+}
+
+/// The Node SDK in `sdk/node` talks to the real transport, in JSON and in MessagePack. It needs the
+/// dev dependencies of the SDK (`npm install` in `sdk/node`), and the test is skipped without them.
+#[test]
+fn the_node_sdk_answers_sx_in_json_and_in_msgpack() {
+    let sdk = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("sdk").join("node");
+    let node = find("node", None).unwrap();
+    if !usable(node) || !sdk.join("node_modules").join("@msgpack").exists() {
+        return;
+    }
+    let fixture = sdk.join("test").join("fixtures").join("plugin.ts").display().to_string();
+    for mode in [None, Some("msgpack")] {
+        let mut argv = vec!["node".to_string(), fixture.clone()];
+        argv.extend(mode.map(String::from));
+        let mut t = StdioTransport::new("test.plugin", argv);
+        let requests = [
+            Request::Sync { fresh: true, hosts: vec![item("alpha")] },
+            Request::BeforeConnect { host: "bad".into(), hostname: None, user: None, port: None, env: None, source: None },
+            Request::AfterDisconnect { host: "alpha".into(), exit_code: 0, duration_ms: 5 },
+        ];
+        let run = t.exchange(&requests, Duration::from_secs(30)).unwrap_or_else(|e| panic!("{mode:?}: {e} {}", t.stderr()));
+        assert_eq!(run.hello.name, "test.plugin", "{mode:?}");
+        assert_eq!(run.hello.caps, ["hosts", "snippets", "hook.before_connect"], "{mode:?}");
+        let Reply::Sync { hosts: Some(list), snippets: Some(snippets), .. } = &run.replies[0] else { panic!("{mode:?}: {:?}", run.replies[0]) };
+        assert_eq!(list.iter().map(|h| h.alias.as_str()).collect::<Vec<_>>(), ["alpha", "added"], "{mode:?}");
+        assert_eq!(list[1].hostname.as_deref(), Some("fresh"), "{mode:?}: fresh reaches the plugin");
+        assert_eq!(snippets[0].name, "hello");
+        assert!(
+            matches!(&run.replies[1], Reply::BeforeConnect { action: crate::plugin::proto::HookAction::Block, reason, .. } if reason == "no"),
+            "{mode:?}"
+        );
+        // The fixture has no after_disconnect handler, so the SDK refuses it as the guide says.
+        assert!(matches!(&run.replies[2], Reply::Error { code: crate::plugin::proto::ErrorCode::Unsupported, .. }), "{mode:?}: {:?}", run.replies[2]);
     }
 }

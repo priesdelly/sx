@@ -3,27 +3,31 @@
 A small plugin for sx that adds one host (`example1`) and one snippet (`example-hello`).
 sx starts the plugin as a command and talks to it over stdin and stdout.
 
-You need Node.js 22.18 or later. It runs the TypeScript file as it is, so there is no build step and nothing to install.
+You need Node.js 22.18 or later and [pnpm](https://pnpm.io). Node runs the TypeScript file as it is, so there is no build step.
+The plugin uses [`sx-plugin-sdk`](../../../../sdk/node). It is linked from this repository, so build it once first:
+
+```sh
+(cd ../../../../sdk/node && pnpm install && pnpm run build)
+```
 
 ## Use it
 
-1. Add the plugin. Use the full path of this folder:
+1. Install the dependencies:
 
    ```sh
-   sx plugin add example -- node /full/path/to/this/folder/src/index.ts
+   pnpm install
    ```
 
-2. Turn it on. sx shows what the plugin offers and asks you to approve it:
+2. Add the plugin. Use the full path of this folder. sx starts the plugin, shows what it offers and asks you to allow it:
 
    ```sh
-   sx plugin enable example
+   sx plugin add -- node /full/path/to/this/folder/src/index.ts
    ```
 
 3. Open `sx`. The host `example1` is in the host list, and the snippet is in the Snippets page.
 
-To see what the plugin answers, run `sx plugin status example`.
-To remove it, run `sx plugin remove example`.
-To check the types, run `npm install` and then `npm run check`.
+To see what the plugin answers, run `sx plugin status example.node-stdio`.
+To remove it, run `sx plugin remove example.node-stdio`.
+To check the types, run `pnpm run check`.
 
-`sx plugin init node` writes this folder and prints the exact command for step 1.
 The guide is `docs/plugins.md` in the sx repository.

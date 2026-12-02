@@ -7,22 +7,15 @@ You need [uv](https://docs.astral.sh/uv/). The plugin has no other dependency.
 
 ## Use it
 
-1. Add the plugin. Use the full path of this folder:
+1. Add the plugin. Use the full path of this folder. sx starts the plugin, shows what it offers and asks you to allow it:
 
    ```sh
-   sx plugin add example -- uv run --directory /full/path/to/this/folder main.py
+   sx plugin add -- uv run --directory /full/path/to/this/folder main.py
    ```
 
-2. Turn it on. sx shows what the plugin offers and asks you to approve it:
+2. Open `sx`. The host `example1` is in the host list, and the snippet is in the Snippets page.
 
-   ```sh
-   sx plugin enable example
-   ```
+To see what the plugin answers, run `sx plugin status example.python-stdio`.
+To remove it, run `sx plugin remove example.python-stdio`.
 
-3. Open `sx`. The host `example1` is in the host list, and the snippet is in the Snippets page.
-
-To see what the plugin answers, run `sx plugin status example`.
-To remove it, run `sx plugin remove example`.
-
-`sx plugin init python` writes this folder and prints the exact command for step 1.
 The guide is `docs/plugins.md` in the sx repository.
