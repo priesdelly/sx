@@ -1077,6 +1077,16 @@ fn prompt_picker_lists_themes_with_preview() {
 }
 
 #[test]
+fn the_prompt_list_is_wide_enough_for_its_longest_name() {
+    let (_t, mut app) = app();
+    app.switch_tab(Tab::Profiles);
+    let screen = render(&mut app);
+    for name in ["catppuccin-frappe", "catppuccin-macchiato"] {
+        assert!(squash(&screen).contains(name), "{name} is cut off: {screen}");
+    }
+}
+
+#[test]
 fn arrow_keys_choose_and_save_a_prompt() {
     let (_t, mut app) = app();
     app.switch_tab(Tab::Profiles);

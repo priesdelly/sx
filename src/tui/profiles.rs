@@ -401,7 +401,7 @@ impl App {
     }
 
     pub(super) fn draw_profiles(&mut self, f: &mut Frame, area: Rect) {
-        let [left_a, right] = Layout::horizontal([Constraint::Length(28), Constraint::Min(20)]).areas(area);
+        let [left_a, right] = Layout::horizontal([Constraint::Length(24), Constraint::Min(20)]).areas(area);
         let [left, term_a, size_a] =
             Layout::vertical([Constraint::Min(3), Constraint::Length(4), Constraint::Length(3)]).areas(left_a);
 
@@ -535,7 +535,10 @@ impl App {
         let focused = self.prof_focus == ProfFocus::Prompt;
         let border = if focused { Color::Cyan } else { Color::Reset };
         // Two sibling panes: the theme list, and the preview next to it.
-        let [pick_a, prev_a] = Layout::horizontal([Constraint::Length(27), Constraint::Min(10)]).areas(area);
+        // The list is as wide as its longest name: two borders, two check marks and the scrollbar come on top.
+        let longest = self.theme_names().iter().map(|n| n.chars().count()).max().unwrap_or(0);
+        let pick_w = (longest as u16 + 11).clamp(27, 40);
+        let [pick_a, prev_a] = Layout::horizontal([Constraint::Length(pick_w), Constraint::Min(10)]).areas(area);
         let block = Block::bordered()
             .title(" Prompt ")
             .title_bottom(Line::styled(" (•) use [x] sx-theme ", Style::new().add_modifier(Modifier::DIM)))
