@@ -96,7 +96,7 @@ Node 22.18 or later runs a TypeScript file as it is.
 | `version` | Shown to the user when they approve the plugin. |
 | `provides` | What `sync` gives: `hosts`, `snippets`, `profiles` or `envs`. The user approves each one. |
 | `sync` | Gets the host list and `fresh`. Returns the parts that the plugin gives. |
-| `beforeConnect` | Runs before ssh starts. Returns `block` to refuse, or `ssh_args` to add options. |
+| `beforeConnect` | Runs before ssh starts. Returns `block` to refuse, or `ssh_args` to add options. It can also set `profile`, `env` and its own `snippets` for the connection. |
 | `afterDisconnect` | Runs when a connection ends. |
 | `persistent` | Keeps the process running between requests. |
 | `encoding` | `json` (the default) or `msgpack`. |
