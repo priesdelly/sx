@@ -2132,6 +2132,18 @@ fn the_hints_of_the_options_form_keep_their_row_when_the_profile_row_comes_and_g
 }
 
 #[test]
+fn the_fields_are_hidden_while_a_name_is_typed() {
+    let (_t, mut app) = app();
+    ctrl(&mut app, 'o');
+    ctrl(&mut app, 'n');
+    let screen = render(&mut app);
+    assert!(screen.contains("New options") && screen.contains("Enter add"), "{screen}");
+    assert!(!screen.contains("Identity file") && !screen.contains("bastion.example.com"), "{screen}");
+    key(&mut app, KeyCode::Esc);
+    assert!(render(&mut app).contains("Identity file"));
+}
+
+#[test]
 fn named_options_can_pick_a_profile_and_the_picker_shows_it() {
     let (_t, mut app) = app();
     app.cfg.profiles.insert("minimal".into(), Default::default());

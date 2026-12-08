@@ -638,6 +638,11 @@ impl App {
             if !form.editable(i) {
                 continue;
             }
+            if form.naming.is_some() {
+                // The name is being typed: the fields wait, and the hints stay where they are.
+                lines.push(Line::raw(""));
+                continue;
+            }
             let focused = i == form.focus && form.naming.is_none();
             let label_style = if focused { accent.add_modifier(Modifier::BOLD) } else { Style::new() };
             let mut spans = vec![Span::styled(format!(" {label:<LABEL_W$}"), label_style)];
