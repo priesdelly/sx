@@ -309,6 +309,8 @@ Use `yes` when the theme needs a Nerd Font, and Profiles notes it in the preview
 ### Built-in themes
 
 The built-in themes come from [oh-my-zsh](https://ohmyz.sh/) and [oh-my-posh](https://ohmyposh.dev/docs/themes) themes.
+The four `catppuccin-` themes (`latte`, `frappe`, `macchiato` and `mocha`) use the colors of the [Catppuccin](https://catppuccin.com/palette/) flavors.
+They share the layout of the `dracula` theme.
 Most need a [Nerd Font](https://www.nerdfonts.com/) for their arrows and icons, and a terminal with truecolor for their `#rrggbb` colors.
 The preview in Profiles says which ones a theme needs.
 
@@ -727,4 +729,4 @@ cargo test
 
 [MIT](LICENSE)
 
-Some prompt themes are based on oh-my-zsh and oh-my-posh themes, see [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).
+Some prompt themes are based on oh-my-zsh and oh-my-posh themes, and four use the Catppuccin colors, see [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).

@@ -1154,7 +1154,7 @@ fn prompt_choice_changes_the_payload() {
     let with_theme = config::build_rc(&app.dir, &app.cfg, "default");
     assert!(with_theme.contains("export PS1="));
     key(&mut app, KeyCode::Right);
-    for _ in 0..10 {
+    for _ in 0..40 {
         key(&mut app, KeyCode::Up);
     }
     assert!(config::build_rc(&app.dir, &app.cfg, "default").contains("export PS1="), "moving does not apply");

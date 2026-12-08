@@ -53,7 +53,7 @@ const TWO_LINE: &[&str] = &[
     "two-line", "bira", "gnzh", "fino", "ys", "box", "remote", "robbyrussell", "pygmalion",
     "candy", "af-magic", "lambda", "cloud", "paradox", "markbull", "aliens", "iterm2", "mojada", "cinnamon",
     "larserikfinholt", "m365princess", "remk", "dracula", "marcduiker", "slim", "half-life", "spaceship",
-    "material", "kali", "mt",
+    "material", "kali", "mt", "catppuccin-latte", "catppuccin-frappe", "catppuccin-macchiato", "catppuccin-mocha",
 ];
 
 fn ps1_of(name: &str) -> String {

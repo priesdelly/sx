@@ -288,6 +288,46 @@ pub const THEMES: &[(&str, &str)] = &[
 "##
         ),
     ),
+    // The `dracula` layout in the Latte flavor of Catppuccin (MIT, see the README for the notice).
+    (
+        "catppuccin-latte",
+        concat!(
+            r##"export PS1='\[\e[0;38;2;30;102;245m\]\[\e[0;38;2;239;241;245;48;2;30;102;245m\]\u@\h \[\e[0;38;2;239;241;245;48;2;136;57;239m\] \w $(s=$?;b=$(git branch --show-current 2>/dev/null);if [ -n "$b" ];then printf "\[\e[0;38;2;136;57;239;48;2;64;160;43m\]\[\e[0;38;2;239;241;245;48;2;64;160;43m\]  (%s) \[\e[0;38;2;64;160;43;48;2;234;118;203m\]" "$b";else printf "\[\e[0;38;2;136;57;239;48;2;234;118;203m\]";fi;exit $s)\[\e[0;38;2;239;241;245;48;2;234;118;203m\] ♥ \A \[\e[0;38;2;234;118;203m\]\[\e[0m\]\[\e[31m\]"##,
+            rc_inline!(),
+            r##"\[\e[0m\]\n\$\[\e[0m\] '
+"##
+        ),
+    ),
+    // The `dracula` layout in the Frappé flavor of Catppuccin (MIT, see the README for the notice).
+    (
+        "catppuccin-frappe",
+        concat!(
+            r##"export PS1='\[\e[0;38;2;133;193;220m\]\[\e[0;38;2;35;38;52;48;2;133;193;220m\]\u@\h \[\e[0;38;2;35;38;52;48;2;186;187;241m\] \w $(s=$?;b=$(git branch --show-current 2>/dev/null);if [ -n "$b" ];then printf "\[\e[0;38;2;186;187;241;48;2;129;200;190m\]\[\e[0;38;2;35;38;52;48;2;129;200;190m\]  (%s) \[\e[0;38;2;129;200;190;48;2;202;158;230m\]" "$b";else printf "\[\e[0;38;2;186;187;241;48;2;202;158;230m\]";fi;exit $s)\[\e[0;38;2;35;38;52;48;2;202;158;230m\] ♥ \A \[\e[0;38;2;202;158;230m\]\[\e[0m\]\[\e[31m\]"##,
+            rc_inline!(),
+            r##"\[\e[0m\]\n\$\[\e[0m\] '
+"##
+        ),
+    ),
+    // The `dracula` layout in the Macchiato flavor of Catppuccin (MIT, see the README for the notice).
+    (
+        "catppuccin-macchiato",
+        concat!(
+            r##"export PS1='\[\e[0;38;2;238;153;160m\]\[\e[0;38;2;24;25;38;48;2;238;153;160m\]\u@\h \[\e[0;38;2;24;25;38;48;2;245;169;127m\] \w $(s=$?;b=$(git branch --show-current 2>/dev/null);if [ -n "$b" ];then printf "\[\e[0;38;2;245;169;127;48;2;238;212;159m\]\[\e[0;38;2;24;25;38;48;2;238;212;159m\]  (%s) \[\e[0;38;2;238;212;159;48;2;245;189;230m\]" "$b";else printf "\[\e[0;38;2;245;169;127;48;2;245;189;230m\]";fi;exit $s)\[\e[0;38;2;24;25;38;48;2;245;189;230m\] ♥ \A \[\e[0;38;2;245;189;230m\]\[\e[0m\]\[\e[31m\]"##,
+            rc_inline!(),
+            r##"\[\e[0m\]\n\$\[\e[0m\] '
+"##
+        ),
+    ),
+    // The `dracula` layout in the Mocha flavor of Catppuccin (MIT, see the README for the notice).
+    (
+        "catppuccin-mocha",
+        concat!(
+            r##"export PS1='\[\e[0;38;2;137;180;250m\]\[\e[0;38;2;17;17;27;48;2;137;180;250m\]\u@\h \[\e[0;38;2;17;17;27;48;2;203;166;247m\] \w $(s=$?;b=$(git branch --show-current 2>/dev/null);if [ -n "$b" ];then printf "\[\e[0;38;2;203;166;247;48;2;166;227;161m\]\[\e[0;38;2;17;17;27;48;2;166;227;161m\]  (%s) \[\e[0;38;2;166;227;161;48;2;245;194;231m\]" "$b";else printf "\[\e[0;38;2;203;166;247;48;2;245;194;231m\]";fi;exit $s)\[\e[0;38;2;17;17;27;48;2;245;194;231m\] ♥ \A \[\e[0;38;2;245;194;231m\]\[\e[0m\]\[\e[31m\]"##,
+            rc_inline!(),
+            r##"\[\e[0m\]\n\$\[\e[0m\] '
+"##
+        ),
+    ),
     // Adapted from the oh-my-posh theme `marcduiker`.
     (
         "marcduiker",
