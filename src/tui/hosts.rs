@@ -162,7 +162,7 @@ impl App {
                 let hay = format!("{} {}", h.alias, self.target_of(h));
                 let exact = [Some(&h.alias), h.hostname.as_ref()].into_iter().flatten().any(|n| n.eq_ignore_ascii_case(needle));
                 let rank = if exact { 0 } else if hay.to_lowercase().contains(&needle.to_lowercase()) { 1 } else { 2 };
-                fuzzy(needle, &hay).then_some((rank, i))
+                (fuzzy(needle, &hay) || h.info.contains(needle)).then_some((rank, i))
             })
             .collect();
         idx.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| self.compare(a.1, b.1)));
