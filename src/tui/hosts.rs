@@ -13,7 +13,15 @@ pub(super) const COL_TARGET: u16 = 30;
 pub(super) const COL_PROFILE: u16 = 12;
 
 /// Wide enough for `known_hosts`.
-pub(super) const COL_SOURCE: u16 = 12;
+pub(super) const COL_SOURCE: u16 = 18;
+
+/// What the source column shows for a host.
+fn source_text(source: &Source) -> String {
+    match source {
+        Source::Plugin(name) => format!("{PLUGIN_MARK}{name}"),
+        other => other.label().to_string(),
+    }
+}
 
 const COL_USED: u16 = 12;
 
@@ -291,6 +299,7 @@ impl App {
         if let (Some(p), true) = (&h.port, h.source == Source::KnownHosts) {
             args.extend(["-p".to_string(), p.clone()]);
         }
+        args.extend(h.plugin_args.iter().cloned());
         args.push(h.alias.clone());
         args
     }
@@ -330,7 +339,7 @@ impl App {
             let alias = self.hosts[i].alias.clone();
             match self.cfg.suggest_env(&alias).map(String::from).filter(|_| self.cfg.env_of(&alias).is_none()) {
                 Some(name) => self.cfg.set_env(&alias, Some(&name)),
-                None if self.cfg.envs.is_empty() => return self.fail("no environments yet: create one in the Envs tab"),
+                None if self.cfg.env_choices().len() < 2 => return self.fail("no environments yet: create one in the Envs tab"),
                 None => self.cfg.cycle_env(&alias, true),
             }
             self.save_cfg();
@@ -361,7 +370,7 @@ impl App {
     /// The snippets of the profile a host uses.
     fn host_profile_snippets(&self, host: &str) -> Vec<String> {
         let profile = self.cfg.profile_for(host);
-        profile.and_then(|p| self.cfg.profiles.get(p)).map(|p| p.snippets.clone()).unwrap_or_default()
+        profile.and_then(|p| self.cfg.profile(p)).map(|p| p.snippets.clone()).unwrap_or_default()
     }
 
     pub(super) fn toggle_host_extra(&mut self, host: &str) {
@@ -542,8 +551,14 @@ impl App {
         let [search_a, rest] = Layout::vertical([Constraint::Length(3), Constraint::Min(2)]).areas(area);
         // The history pane needs room: header + 5 sessions + borders, and still a usable list.
         let hist_h = if rest.height >= 16 { HISTORY_ROWS as u16 + 2 } else { 0 };
-        let [list_a, hist_a] = Layout::vertical([Constraint::Min(2), Constraint::Length(hist_h)]).areas(rest);
+        // One line for the tags and the facts of the selected host, when any host has some. The line
+        // stays when the selection moves, so the list does not jump.
+        let info_h = u16::from(rest.height >= 6 && self.hosts.iter().any(|h| !h.info.tags.is_empty() || !h.info.meta.is_empty()));
+        let [list_a, info_a, hist_a] = Layout::vertical([Constraint::Min(2), Constraint::Length(info_h), Constraint::Length(hist_h)]).areas(rest);
         let vis = self.visible();
+        if info_h > 0 {
+            self.draw_info(f, info_a);
+        }
         if hist_h > 0 {
             self.draw_history(f, hist_a);
         }
@@ -582,7 +597,7 @@ impl App {
 
         if vis.is_empty() {
             let msg = if self.filter_text().trim().is_empty() {
-                "No hosts found in ~/.ssh/config or known_hosts. Type a host and press Enter.".to_string()
+                "No hosts to show. Type a host and press Enter.".to_string()
             } else {
                 format!("No match. Press Enter to run: ssh {}", self.filter_text().trim())
             };
@@ -624,7 +639,7 @@ impl App {
                         Style::new().fg(if off { Color::DarkGray } else { Color::Green }),
                     ),
                     self.env_cell(&h.alias),
-                    Span::styled(truncate(h.source.label(), COL_SOURCE), Style::new().add_modifier(Modifier::DIM)),
+                    Span::styled(truncate(&source_text(&h.source), COL_SOURCE), Style::new().add_modifier(Modifier::DIM)),
                     Span::styled(used, Style::new().add_modifier(Modifier::DIM)),
                 ]);
                 ListItem::new(Line::from(spans))
@@ -638,6 +653,21 @@ impl App {
         // Draw over the right border, skipping the header row.
         let bar_a = Rect { x: list_a.x, width: list_a.width, ..rows_a };
         Self::scrollbar(f, bar_a, vis.len(), self.host_state.offset());
+    }
+
+    /// The tags and the facts that a plugin gave for the selected host, in one line.
+    fn draw_info(&self, f: &mut Frame, area: Rect) {
+        let Some(h) = self.selected_host().map(|i| &self.hosts[i]) else { return };
+        let tags = h.info.tags.join(", ");
+        let facts = h.info.meta.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join("  ");
+        let gap = if tags.is_empty() || facts.is_empty() { "" } else { "   " };
+        let text = truncate(&format!(" {tags}{gap}{facts}"), area.width);
+        let tags_len = tags.chars().count() + 1;
+        let (a, b): (String, String) = (text.chars().take(tags_len).collect(), text.chars().skip(tags_len).collect());
+        f.render_widget(
+            Paragraph::new(Line::from(vec![Span::styled(a, Style::new().fg(Color::Cyan)), Span::styled(b, Style::new().add_modifier(Modifier::DIM))])),
+            area,
+        );
     }
 
     /// Recent sessions of the selected host, newest first.

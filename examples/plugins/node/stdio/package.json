@@ -1,0 +1,23 @@
+{
+  "name": "example-plugin",
+  "version": "1.0.0",
+  "description": "An example plugin for sx",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@11.9.0",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "main": "src/index.ts",
+  "scripts": {
+    "start": "node src/index.ts",
+    "check": "tsc"
+  },
+  "devDependencies": {
+    "@types/node": "^22.18.0",
+    "typescript": "^5.9.0"
+  },
+  "dependencies": {
+    "sx-plugin-sdk": "link:../../../../sdk/node"
+  }
+}

@@ -39,19 +39,19 @@ impl App {
                 let name = self.editor_name.as_deref().map(config::snippet_file).unwrap_or_default();
                 ask(format!(" {name} has unsaved changes. Save? (y/n)"))
             }
+            Mode::Confirm(Pending::Enable(name)) => ask(format!(" Allow {name} to do what the review says? (y/N)")),
             Mode::Confirm(p) => {
                 let what = match p {
                     Pending::Snippet(n) => format!("snippet {n}"),
                     Pending::Profile(n) => format!("profile {n}"),
                     Pending::Env(n) => format!("environment {n}"),
-                    Pending::Connect(_) | Pending::Unsaved(_) => String::new(),
+                    Pending::Plugin(n) => format!("plugin {n}"),
+                    Pending::Connect(_) | Pending::Unsaved(_) | Pending::Enable(_) => String::new(),
                 };
                 ask(format!(" Delete {what}? (y/N)"))
             }
-            Mode::HostSnippets(host) => {
-                Line::styled(format!(" Extra snippets for {host}, on top of its profile"), Style::new().fg(Color::Cyan))
-            }
-            Mode::HostForm(_) | Mode::OptionsPicker(_) => match self.shown_status() {
+            Mode::HostSnippets(host) => Line::styled(format!(" Extra snippets for {host}, on top of its profile"), Style::new().fg(Color::Cyan)),
+            Mode::HostForm(_) | Mode::OptionsPicker(_) | Mode::PluginForm(_) => match self.shown_status() {
                 Some((m, true)) => Line::styled(format!(" {m}"), Style::new().fg(Color::Red)),
                 _ => Line::raw(""),
             },
@@ -65,8 +65,9 @@ impl App {
 
         // (key, what it does): keys are highlighted, descriptions dimmed.
         let hints: &[(&str, &str)] = match (&self.mode, self.tab) {
+            (Mode::Confirm(Pending::Enable(_)), _) => &[("y", "allow"), ("n", "cancel"), ("↑/↓", "scroll")],
             (Mode::Input(..), _) => &[("Enter", "create"), ("Esc", "cancel")],
-            (Mode::HostSnippets(_), _) => &[("Up/Down", "choose"), ("Space", "toggle"), ("Esc", "close")],
+            (Mode::HostSnippets(_), _) => &[("↑/↓", "choose"), ("Space", "toggle"), ("Esc", "close")],
             (Mode::HostForm(form), _) if form.is_naming() => &[("Enter", "add"), ("Esc", "cancel")],
             (Mode::HostForm(_), _) => &[
                 ("Tab", "next field"),
@@ -77,7 +78,8 @@ impl App {
                 ("Enter", "connect once"),
                 ("Esc", "cancel"),
             ],
-            (Mode::OptionsPicker(_), _) => &[("Up/Down", "choose"), ("Enter", "connect"), ("Esc", "close")],
+            (Mode::PluginForm(_), _) => &[("Enter", "add"), ("Esc", "cancel"), ("Tab", "next field")],
+            (Mode::OptionsPicker(_), _) => &[("↑/↓", "choose"), ("Enter", "connect"), ("Esc", "close")],
             (_, Tab::Hosts) => &[
                 ("Enter", "connect"),
                 ("^P", "profile"),
@@ -90,11 +92,9 @@ impl App {
                 ("Tab", "next"),
                 ("Esc", "quit"),
             ],
-            (_, Tab::Envs) if self.env_focus == envs::EnvFocus::Fields => {
-                &[("Up/Down", "field"), ("type", "edit"), ("Space", "toggle"), ("Esc", "done")]
-            }
+            (_, Tab::Envs) if self.env_focus == envs::EnvFocus::Fields => &[("↑/↓", "field"), ("type", "edit"), ("Space", "toggle"), ("Esc", "done")],
             (_, Tab::Envs) => &[
-                ("Up/Down", "choose"),
+                ("↑/↓", "choose"),
                 ("Enter", "edit"),
                 ("^N", "new"),
                 ("^Y", "copy"),
@@ -103,38 +103,33 @@ impl App {
                 ("Tab", "next"),
                 ("Esc", "quit"),
             ],
+            (_, Tab::Plugins) => &[
+                ("↑/↓", "choose"),
+                ("Space", "on/off"),
+                ("Shift-↑/↓", "order"),
+                ("^N", "add"),
+                ("^D", "remove"),
+                ("^R", "refresh"),
+                ("Tab", "next"),
+                ("Esc", "quit"),
+            ],
             (_, Tab::Snippets) if self.editor_focus => &[("Ctrl-S", "save"), ("Esc", "done")],
-            (_, Tab::Snippets) => &[
-                ("Up/Down", "choose"),
-                ("Enter", "edit"),
-                ("^N", "new"),
-                ("^Y", "copy"),
-                ("^D", "delete"),
-                ("Tab", "next"),
-                ("Esc", "quit"),
-            ],
+            (_, Tab::Snippets) => {
+                &[("↑/↓", "choose"), ("Enter", "edit"), ("^N", "new"), ("^Y", "copy"), ("^D", "delete"), ("Tab", "next"), ("Esc", "quit")]
+            }
             (_, Tab::Profiles) if self.prof_focus == ProfFocus::Prompt => {
-                &[("Up/Down", "preview"), ("Enter", "use"), ("Space", "in sx-theme"), ("^E", "edit theme"), ("→", "snippets"), ("←/Esc", "back")]
+                &[("↑/↓", "preview"), ("Enter", "use"), ("Space", "in sx-theme"), ("^E", "edit theme"), ("→", "snippets"), ("←/Esc", "back")]
             }
-            (_, Tab::Profiles) if self.prof_focus == ProfFocus::Snippets => {
-                &[("Arrows", "choose"), ("Space", "toggle"), ("←/Esc", "back")]
+            (_, Tab::Profiles) if self.prof_focus == ProfFocus::Snippets => &[("Arrows", "choose"), ("Space", "toggle"), ("←/Esc", "back")],
+            (_, Tab::Profiles) => {
+                &[("↑/↓", "choose"), ("→", "prompt"), ("^N", "new"), ("^Y", "copy"), ("^D", "delete"), ("^G", "default"), ("Tab", "next"), ("Esc", "quit")]
             }
-            (_, Tab::Profiles) => &[
-                ("Up/Down", "choose"),
-                ("→", "prompt"),
-                ("^N", "new"),
-                ("^Y", "copy"),
-                ("^D", "delete"),
-                ("^G", "default"),
-                ("Tab", "next"),
-                ("Esc", "quit"),
-            ],
         };
         let key_style = Style::new().add_modifier(Modifier::BOLD);
         let desc_style = Style::new().add_modifier(Modifier::DIM);
         let toggle = ("F2", if self.mouse { "select text" } else { "mouse" });
         let mut hints = hints.to_vec();
-        if !matches!(self.mode, Mode::Input(..) | Mode::HostSnippets(_) | Mode::HostForm(_) | Mode::OptionsPicker(_)) {
+        if !matches!(self.mode, Mode::Input(..) | Mode::HostSnippets(_) | Mode::HostForm(_) | Mode::OptionsPicker(_) | Mode::PluginForm(_)) {
             hints.push(toggle);
         }
         // The pick key does nothing for a host without named options, so it is not lit up.

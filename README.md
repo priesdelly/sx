@@ -23,6 +23,7 @@ The remote bash then starts with your prompt and aliases.
 - [Snippet presets](#snippet-presets)
 - [Commands on the server](#commands-on-the-server)
 - [Environments](#environments)
+- [Plugins](#plugins)
 - [Terminal integration](#terminal-integration)
 - [Limitations](#limitations)
 - [Build](#build)
@@ -76,6 +77,7 @@ sx [ssh args] <host>                                                 # like ssh,
 sx <host> --options <name>                                           # use the options named <name>, saved for the host (Ctrl-O in the TUI)
 sx --dry-run [ssh args] <host>                                       # print the ssh command, do not run it
 sx init [--presets]                                                  # create the snippet presets and the default profile, --presets adds the missing presets (off) and updates the older ones
+sx plugin <list|add|enable|disable|remove|status|refresh|move|init> ...  # manage the plugins, see Plugins
 sx completions <bash|zsh|fish|powershell|nushell>                    # print a completion script
 sx completions --install [bash|zsh|fish|powershell|nushell] [--yes]  # set up shell completion (asks first)
 sx --version                                                         # print the sx version (ssh's -V shows the ssh one)
@@ -100,6 +102,7 @@ so do not put secrets in snippets.
 - [Snippets page](#snippets-page)
 - [Profiles page](#profiles-page)
 - [Envs page](#envs-page)
+- [Plugins page](#plugins-page)
 
 ### Navigation
 
@@ -120,7 +123,8 @@ invert_scroll = true
 ### Hosts page
 
 The Hosts page lists the servers you can connect to.
-It reads them from `~/.ssh/config` and `~/.ssh/known_hosts`, and the `source` column shows which one a host came from.
+It reads them from `~/.ssh/config`, `~/.ssh/known_hosts` and the hosts you used before, and from the plugins that are on.
+The `source` column shows which one a host came from, and for a plugin host it shows a `⊕` mark and the name of the plugin.
 
 Type to filter the list, and press `Enter` to connect to the selected host.
 A host with the exact name you typed comes first.
@@ -179,6 +183,10 @@ Each profile has its own prompt and snippets.
 - `Ctrl-G` makes it the default.
 - `Ctrl-E` edits the selected prompt theme.
 
+A profile from a plugin shows in the list in the same page, in another color, with the name of the plugin in front of its name.
+You cannot change it or delete it.
+`Ctrl-Y` copies it to a profile of your own, and you can change the copy.
+
 ### Envs page
 
 The Envs page is where you make and edit environments.
@@ -192,6 +200,36 @@ The host name patterns of an environment suggest its tag in the host list.
 - `Ctrl-Y` copies the selected environment.
 - `Ctrl-R` renames it.
 - `Ctrl-D` deletes it.
+
+An environment from a plugin shows in the list in the same page, in another color, with the name of the plugin in front of its name.
+You cannot change it, rename it or delete it.
+`Ctrl-Y` copies it to an environment of your own, and you can change the copy.
+
+### Plugins page
+
+The Plugins page lists the plugins in the order they run.
+A row shows if the plugin is on, off or changed, the capabilities you approved, and its command.
+A plugin is changed when it gives other content than you approved.
+The detail box under the list shows what the plugin gave at the last refresh.
+
+#### Keys
+
+- `Space` turns the selected plugin on or off, and so does a double click.
+  To turn one on, sx starts the plugin and shows what it can do and what it gives.
+  `y` allows it, `Up` and `Down` scroll the text, and any other key cancels.
+  On a changed plugin, `Space` shows the new content for you to approve.
+- `Shift-Up` and `Shift-Down` move the plugin in the order.
+- `Ctrl-N` opens a form to add a plugin.
+  Choose how sx reaches it (a command or a WebSocket URL), type the command or the URL, and for a URL the token, if the server needs one.
+  The form hides the token as you type it.
+  `Enter` starts the plugin and shows what it can do. `y` saves it as on, under the name that it gives, and any other key cancels.
+  `Tab` moves between the fields.
+  For an argument with a space in it, use `sx plugin add`.
+- `Ctrl-D` removes the plugin.
+- `Ctrl-R` asks the plugins that are on for their hosts and their content now.
+
+sx waits for the plugin while it shows the review, so a slow plugin makes the page wait.
+sx asks the plugins for their hosts and content in the background when the TUI starts.
 
 ## Configurations
 
@@ -461,6 +499,182 @@ It guards against slips, and it does not stop a command on purpose:
 
 The guard needs bash 4.1 or newer on the server.
 It uses the bash `DEBUG` trap, so a `DEBUG` trap that the server's own rc sets stops working.
+
+## Plugins
+
+A plugin is a program that sx starts and talks to.
+It can be written in any language.
+The command can also run the program on another machine, for example `ssh box my-plugin`.
+[docs/plugins.md](docs/plugins.md) is the guide for people who write a plugin.
+
+```sh
+sx plugin add -- <command> [args]         # start a plugin, show what it offers, and save it as on if you agree
+sx plugin add --url <url> [--token <token>]  # start a plugin that is a server at a URL, show what it offers, and save it as on if you agree
+sx plugin enable <name>                    # turn on a saved plugin that is off, after you read what it offers
+sx plugin status [name]                    # start it and show what it offers
+sx plugin refresh                          # ask the plugins for the host list now
+sx plugin move <name> <first|last|up|down> # change the order in which the plugins run
+sx plugin list                             # show the saved plugins and if they are on
+sx plugin disable <name>                   # turn it off and forget what you approved
+sx plugin remove <name>                    # delete it
+```
+
+A plugin has a name of the form `namespace.name`, and the plugin gives it.
+The namespace says who made the plugin, so two plugins do not clash.
+`sx plugin add` saves the plugin under that name, and `--name` chooses another one.
+It starts the plugin and shows what it offers, and it saves the plugin only when you agree.
+
+`init` writes a small example project and says how to add it.
+The Python example is a uv project, and the Node example is a TypeScript project.
+Both add a host and a snippet.
+The second word is the transport, and the default is `stdio`.
+With `websocket`, the example is a server, and `init` says how to start it and which URL to add.
+The examples are in `examples/plugins/<language>/<transport>/`.
+The Plugins page of the TUI does the same.
+`add` and `enable` ask you first, and `--yes` skips the question.
+A plugin that you turn off is off until you turn it on again.
+sx uses only what you approved.
+If a plugin offers more later, sx ignores it until you enable the plugin again.
+sx also remembers the name that the plugin gave when you approved it.
+A plugin that answers with another name is not used until you enable it again.
+sx runs the command without a shell.
+The plugin gets a short environment, and the names in `pass_env` of its `[plugins.<name>]` table in `config.toml`.
+A plugin that fails never stops a connection.
+
+### Snippets from a plugin
+
+A plugin can give snippets.
+When you enable the plugin, sx shows each snippet with its size, and you approve the text.
+sx keeps the approved text in the `plugins` folder of the config directory.
+It never writes it to `snippets/`.
+
+A snippet of a plugin shows on the Snippets page and on the Profiles page as `<plugin>/<snippet>`.
+You turn it on for a profile or for a host like any other snippet.
+It is read-only.
+To change it, copy it with `Ctrl-Y` on the Snippets page.
+The copy is a snippet of your own.
+
+`sx plugin refresh` asks the plugin again.
+If the text is not the text that you approved, sx keeps the approved text in use.
+`sx plugin list` and `sx plugin status` tell you that the text changed.
+Run `sx plugin enable <name>` to read the new text and approve it.
+
+A plugin can have 500 snippets and 8 KiB of text.
+sx refuses the whole answer when a snippet name is not valid or comes twice.
+When you disable or remove a plugin, its snippets are gone, and a profile that lists one sends nothing for it.
+
+### Profiles from a plugin
+
+A plugin can give profiles.
+A profile of a plugin chooses a prompt and a list of snippets, like a profile of your own.
+sx shows each profile when you enable the plugin, and you approve them with the snippets.
+
+A profile of a plugin is named `<plugin>/<name>`, and it is read-only.
+Pick it for a host with `Ctrl-P` on the Hosts page, as you pick any profile.
+sx does not write it to `config.toml`.
+If the plugin is disabled or removed, a host that used its profile goes back to the default profile.
+
+In a profile of a plugin, a snippet name with no `/` means a snippet of the same plugin.
+A `.prompt` name in the prompt works the same way.
+A prompt name of another kind is a built-in theme.
+
+`sx plugin refresh` and `sx plugin status` check the profiles together with the snippets.
+A plugin can have 100 profiles, and a profile can have 200 snippet names.
+
+### Environments from a plugin
+
+A plugin can give environments.
+An environment of a plugin has the same settings as one of your own: a badge, a title, a question before you connect, and guarded commands.
+sx shows each environment when you enable the plugin, with the commands it guards, and you approve them.
+
+An environment of a plugin is named `<plugin>/<name>`, and it is read-only.
+Tag a host with it with `Ctrl-T` on the Hosts page, as you tag a host with any environment.
+sx also suggests it for a host whose name matches one of its patterns.
+sx does not write it to `config.toml`.
+If the plugin is disabled or removed, a host tagged with its environment has no environment.
+
+`sx plugin refresh` and `sx plugin status` check the environments together with the snippets and the profiles.
+A plugin can have 100 environments, and an environment can have 200 patterns, features or guarded commands.
+
+### Hosts from a plugin
+
+A plugin can change the host list.
+sx builds the list from `~/.ssh/config`, `~/.ssh/known_hosts` and the hosts you used before.
+Then it sends the list to each plugin that is on, one after the other.
+A plugin answers with the list it wants.
+It can add hosts, remove them, change them and put them in another order.
+The next plugin gets the list that the one before made.
+A plugin can also end the chain, and then the plugins after it are not asked.
+
+When you enable a plugin, sx says that it can read and change your host list.
+A plugin sees the name, the host name, the user and the port of every host.
+
+sx keeps no copy of the host list.
+It asks the plugins each time it needs the list: when the TUI starts, when you connect to a host that a plugin gave, and for shell completion.
+The TUI shows your own hosts first, and the list that the plugins made when they answer.
+It asks each plugin once, and the one answer holds the hosts and the content.
+A plugin that is slow keeps its own cache.
+`Ctrl-R` and `sx plugin refresh` tell the plugins to skip that cache.
+If a plugin fails, sx skips it for that run, and its changes to the list are not there.
+
+A host from a plugin connects like any other host.
+sx gives ssh the host name, the user and the port that the plugin set.
+Your own ssh arguments come first, so they win.
+In the `source` column, a host that a plugin added shows the name of the plugin.
+
+A plugin can also give a host tags and facts, such as a role or an instance id.
+The search box on the Hosts page matches a tag and the value of a fact, without regard to case.
+The Hosts page shows the tags and the facts of the selected host in one line above the history.
+Plugins cannot add a column to the Hosts page.
+
+The order of the plugins is the order that `sx plugin list` shows.
+A new plugin goes last.
+`sx plugin move <name> <first|last|up|down>` changes the order.
+
+sx leaves out a host with a name that ssh could read as an option, or with a host name, user or port that is not valid.
+sx takes at most 10,000 hosts from one plugin.
+
+### Connection hooks
+
+A plugin can take part in a connection.
+sx tells it which host you connect to, before ssh starts, and again when ssh ends.
+The plugin sees the name, the host name, the user, the port, the environment and the source of that host.
+It does not see your ssh arguments.
+
+Before ssh starts, a plugin can refuse the connection, and it gives a reason that sx shows.
+It can also add ssh options for this connection.
+sx allows `-o` with an option that does not run a program, and `-J`, `-L`, `-R`, `-D`, `-i`, `-p` and `-l`.
+sx leaves out the rest and says so.
+It adds the options just before the host name, so the options that you type win.
+After ssh ends, a plugin gets the exit code and how long the session took.
+
+A hook runs for `sx <host>` and for a connection from the TUI.
+A hook that fails, or does not answer in time, never stops the connection.
+sx shows a warning and goes on.
+Only an answer that refuses the connection stops it.
+
+### A plugin at a URL
+
+A plugin can also be a WebSocket server that is already running.
+sx starts nothing for it.
+Add it with `--url`, and give the token with `--token` if the server needs one.
+In the TUI form you type the token in a field.
+sx saves that token in `config.toml` in a sealed form, with a random key that it makes in `plugins/secret.key`.
+The key is on the same disk, so this keeps the token out of plain text and does not stop someone who can read both files.
+sx sends the token as a bearer token when it connects.
+An address that starts with `wss://` works for any host, and `ws://` works for this machine only.
+You approve the address when you enable the plugin, and a plugin whose address changed is not used until you enable it again.
+
+### A plugin that keeps running
+
+By default sx starts a plugin for each run and ends it afterwards.
+A plugin that is slow to start can ask to stay running instead.
+When you enable the plugin, sx says that it keeps running, and you approve that with the rest.
+sx then starts the process once and sends it the later requests.
+In the TUI, one process serves the whole session.
+For `sx <host>`, the hook before ssh and the hook after it use the same process.
+sx ends the process when it ends or when you turn the plugin off.
+It also ends the process when a request gets no answer in time, and starts a new one for the next request.
 
 ## Terminal integration
 

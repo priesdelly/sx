@@ -1,0 +1,6 @@
+[project]
+name = "example-plugin-websocket"
+version = "1.0.0"
+description = "An example plugin for sx that is a WebSocket server"
+requires-python = ">=3.10"
+dependencies = ["websockets>=14"]

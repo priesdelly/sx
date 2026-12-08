@@ -23,6 +23,9 @@ Sleep 4s
 Type "exit"
 Enter
 Sleep 2s
+# A plugin to show on the Plugins page. It is off, so sx does not start it.
+Type `printf '[plugins.inventory]\ncommand = ["inventory-sx", "--region", "eu"]\n' >> ~/.config/sx/config.toml`
+Enter
 # An environment to show on the Hosts and Envs pages and in the prompt.
 Type `printf '[envs.prod]\nlabel = "PROD"\ncolor = "red"\nfeatures = ["badge", "title", "confirm", "guard"]\nguard = ["rm -r*", "shutdown*"]\n' >> ~/.config/sx/config.toml`
 Enter
@@ -78,6 +81,11 @@ Sleep 500ms
 Tab
 Sleep 1s
 Screenshot screens/envs.png
+Sleep 500ms
+
+Tab
+Sleep 1s
+Screenshot screens/plugins.png
 Sleep 500ms
 
 # Leave the TUI, then connect to show the themed prompt.
