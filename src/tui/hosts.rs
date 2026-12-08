@@ -379,6 +379,9 @@ impl App {
     pub(super) fn toggle_host_extra(&mut self, host: &str) {
         let items = self.grid_items();
         if let Some(name) = self.host_chk.selected().and_then(|i| items.get(i)) {
+            if self.cfg.host_forced(host).contains(name) {
+                return self.fail(format!("{name} is set by a plugin"));
+            }
             // A snippet of the profile is turned off for this host, anything else is an extra.
             if self.host_profile_snippets(host).contains(name) {
                 self.cfg.toggle_host_without(host, name);
@@ -525,14 +528,17 @@ impl App {
         }
         let extras = self.cfg.host_snippets(host).to_vec();
         let without = self.cfg.host_without(host).to_vec();
+        let forced = self.cfg.host_forced(host).to_vec();
         let rows: Vec<ListItem> = items
             .iter()
             .map(|name| {
                 let via_profile = from_profile.contains(name);
                 let skipped = via_profile && without.contains(name);
-                let on = (via_profile && !skipped) || extras.contains(name);
+                let locked = forced.contains(name);
+                let on = locked || (via_profile && !skipped) || extras.contains(name);
+                let color = if locked { Color::Yellow } else if on { Color::Green } else { Color::DarkGray };
                 let spans = vec![
-                    Span::styled(if on { "[x] " } else { "[ ] " }, Style::new().fg(if on { Color::Green } else { Color::DarkGray })),
+                    Span::styled(if on { "[x] " } else { "[ ] " }, Style::new().fg(color)),
                     Span::styled(name.clone(), Style::new().fg(kind_color(name))),
                 ];
                 ListItem::new(Line::from(spans))

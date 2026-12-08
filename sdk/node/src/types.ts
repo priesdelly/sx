@@ -20,6 +20,8 @@ export interface Host {
   profile?: string;
   /** The environment of the host. Leave it out unless you must set it: sx enforces it. */
   env?: string;
+  /** Snippets of this plugin (`<plugin>/<name>`) that the host must get. The user cannot take them off. */
+  snippets?: string[];
   /** Where the host came from. sx sets it in what it sends, and ignores it in what comes back. */
   source?: string;
 }
@@ -119,6 +121,7 @@ export interface BeforeConnectReply {
   ssh_args?: string[];
   profile?: string;
   env?: string;
+  snippets?: string[];
 }
 
 export interface AfterDisconnectReply {
@@ -158,6 +161,8 @@ export interface HookDecision {
   profile?: string;
   /** Leave it out unless you must set it: sx enforces it for this connection. */
   env?: string;
+  /** Snippets of this plugin (`<plugin>/<name>`) that this connection must get. The user cannot take them off. */
+  snippets?: string[];
 }
 
 /** What a plugin can provide. Each one is a capability that the user approves. */

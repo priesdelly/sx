@@ -37,6 +37,8 @@ pub struct HostInfo {
     pub profile: Option<String>,
     /// The environment that the plugin sets for the host. It is enforced like the profile.
     pub env: Option<String>,
+    /// The snippets that the plugin forces for the host. They are enforced like the profile.
+    pub snippets: Vec<String>,
 }
 
 impl HostInfo {

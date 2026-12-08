@@ -136,7 +136,8 @@ pub enum Reply {
     },
     /// The answer to `before_connect`. `block` refuses the connection and `reason` says why.
     /// `ssh_args` are options that sx checks, and then adds after the ones of the user.
-    /// With `allow`, `profile` and `env` are enforced for this connection, as the same fields of a host are.
+    /// With `allow`, `profile`, `env` and `snippets` are enforced for this connection, as the same
+    /// fields of a host are. The snippets must be snippets of the plugin itself.
     BeforeConnect {
         action: HookAction,
         #[serde(default)]
@@ -147,6 +148,8 @@ pub enum Reply {
         profile: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         env: Option<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        snippets: Vec<String>,
     },
     AfterDisconnect {},
     Error { code: ErrorCode, message: String },
@@ -254,6 +257,10 @@ pub struct HostItem {
     /// The environment of the host. It is enforced like the profile.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub env: Option<String>,
+    /// Snippets that the host always gets, after the ones of its profile. They are enforced: the user
+    /// cannot take them off. Only the snippets of the plugin itself count, named `<plugin>/<name>`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub snippets: Vec<String>,
     /// Where the host came from: `config`, `known_hosts`, `history` or the name of a plugin. sx sets it in what
     /// it sends. sx ignores it in what comes back.
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -26,11 +26,11 @@ fn fixed(answer: Result<Reply, PluginError>) -> Fixed {
 }
 
 fn allow(args: &[&str]) -> Reply {
-    Reply::BeforeConnect { action: HookAction::Allow, reason: String::new(), ssh_args: args.iter().map(|a| a.to_string()).collect(), profile: None, env: None }
+    Reply::BeforeConnect { action: HookAction::Allow, reason: String::new(), ssh_args: args.iter().map(|a| a.to_string()).collect(), profile: None, env: None, snippets: vec![] }
 }
 
 fn block(reason: &str) -> Reply {
-    Reply::BeforeConnect { action: HookAction::Block, reason: reason.into(), ssh_args: vec![], profile: None, env: None }
+    Reply::BeforeConnect { action: HookAction::Block, reason: reason.into(), ssh_args: vec![], profile: None, env: None, snippets: vec![] }
 }
 
 fn on(cap: &str) -> PluginSpec {
@@ -110,17 +110,22 @@ fn a_plugin_that_did_not_declare_the_hook_is_not_used() {
 }
 
 #[test]
-fn a_hook_sets_the_profile_and_the_environment() {
-    let set = |profile: Option<&str>, env: Option<&str>| Reply::BeforeConnect {
+fn a_hook_sets_the_profile_the_environment_and_its_own_snippets() {
+    let set = |profile: Option<&str>, env: Option<&str>, snippets: &[&str]| Reply::BeforeConnect {
         action: HookAction::Allow,
         reason: String::new(),
         ssh_args: vec![],
         profile: profile.map(String::from),
         env: env.map(String::from),
+        snippets: snippets.iter().map(|s| s.to_string()).collect(),
     };
-    let got = ask(vec![("a", fixed(Ok(set(Some("a/lean"), Some("prod"))))), ("b", fixed(Ok(set(None, Some("a/live")))))]);
+    let got = ask(vec![
+        ("a", fixed(Ok(set(Some("a/lean"), Some("prod"), &["a/no-history", "b/other", "mine"])))),
+        ("b", fixed(Ok(set(None, Some("a/live"), &["b/more", "a/no-history"])))),
+    ]);
     assert_eq!(got.profile.as_deref(), Some("a/lean"));
     assert_eq!(got.env.as_deref(), Some("a/live"), "the last plugin that sets one wins");
+    assert_eq!(got.snippets, ["a/no-history", "b/more"], "only the snippets of the plugin itself, each once");
 }
 
 #[test]

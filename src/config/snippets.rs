@@ -638,13 +638,14 @@ pub(super) fn info_block(profile: &str, prompt: Option<&str>, sent: &SentSnippet
 /// Builds the rc text sent to the server: the profile's snippets (sorted by name), then its prompt
 /// theme. The theme comes last so an explicit choice wins over any `PS1` set in a snippet.
 pub fn build_rc(dir: &Path, cfg: &Config, profile: &str) -> String {
-    build_rc_with(dir, cfg, profile, &[], &[], None, false)
+    build_rc_with(dir, cfg, profile, HostSnippets::default(), None, false)
 }
 
 /// Like [`build_rc`], plus the extra snippets set for one host.
 /// `truecolor` is whether the local terminal shows 24-bit colors, for the badge of the environment.
 pub fn build_rc_for_host(dir: &Path, cfg: &Config, profile: &str, host: &str, truecolor: bool) -> String {
-    build_rc_with(dir, cfg, profile, cfg.host_snippets(host), cfg.host_without(host), cfg.env_of(host), truecolor)
+    let own = HostSnippets { extra: cfg.host_snippets(host), without: cfg.host_without(host), forced: cfg.host_forced(host) };
+    build_rc_with(dir, cfg, profile, own, cfg.env_of(host), truecolor)
 }
 
 fn push_block(out: &mut String, title: &str, body: &str) {
@@ -654,23 +655,38 @@ fn push_block(out: &mut String, title: &str, body: &str) {
     }
 }
 
+/// The snippets that one host changes in its profile.
+#[derive(Default, Clone, Copy)]
+struct HostSnippets<'a> {
+    /// Added to the ones of the profile.
+    extra: &'a [String],
+    /// Taken off from the ones of the profile.
+    without: &'a [String],
+    /// Forced by a plugin. They go last, and `without` cannot take them off.
+    forced: &'a [String],
+}
+
 fn build_rc_with(
     dir: &Path,
     cfg: &Config,
     profile: &str,
-    extra: &[String],
-    without: &[String],
+    host: HostSnippets,
     env: Option<(&str, &super::Env)>,
     truecolor: bool,
 ) -> String {
     let Some(p) = cfg.profile(profile) else { return String::new() };
+    let HostSnippets { extra, without, forced } = host;
     let mut out = String::new();
-    let wanted = |n: &String| (p.snippets.contains(n) && !without.contains(n)) || extra.contains(n);
+    let wanted = |n: &String| !forced.contains(n) && ((p.snippets.contains(n) && !without.contains(n)) || extra.contains(n));
     // Every vim snippet is joined into one config, and every tmux snippet into one, because the
     // server runs the program with a single file. They go after the shell snippets.
     let mut merged: Vec<(SnippetKind, Vec<String>, String)> = Vec::new();
     let (mut shell, mut inputrc): (Vec<String>, Vec<String>) = (Vec::new(), Vec::new());
-    for name in list_snippets(dir).into_iter().filter(|n| wanted(n) && !is_prompt_snippet(n)) {
+    // A snippet that a plugin forces goes after the others, in the order the plugin gave, and `without` cannot remove it.
+    let all = list_snippets(dir);
+    let last = forced.iter().filter(|n| all.contains(n));
+    let ordered: Vec<String> = all.iter().filter(|n| wanted(n)).chain(last).cloned().collect();
+    for name in ordered.into_iter().filter(|n| !is_prompt_snippet(n)) {
         let Ok(text) = read_body(dir, &name) else { continue };
         let kind = snippet_kind(&name);
         if matches!(kind, SnippetKind::Vim | SnippetKind::Tmux) {

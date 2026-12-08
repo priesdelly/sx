@@ -3216,6 +3216,20 @@ fn plugin_host(alias: &str) -> HostEntry {
 }
 
 #[test]
+fn a_snippet_that_a_plugin_forces_for_a_host_cannot_be_toggled() {
+    let (_t, mut a) = app();
+    let alias = a.hosts[0].alias.clone();
+    a.cfg.enforced.insert(alias.clone(), crate::config::Enforced { snippets: vec!["20-aliases".into()], ..Default::default() });
+    ctrl(&mut a, 'e');
+    let at = a.grid_items().iter().position(|n| n == "20-aliases").unwrap();
+    a.host_chk.select(Some(at));
+    key(&mut a, KeyCode::Char(' '));
+    assert!(a.cfg.host_without(&alias).is_empty() && a.cfg.host_snippets(&alias).is_empty());
+    assert!(a.shown_status().is_some_and(|(m, bad)| *bad && m.contains("set by a plugin")), "{:?}", a.shown_status());
+    assert!(squash(&render(&mut a)).contains("[x] 20-aliases"));
+}
+
+#[test]
 fn a_tab_under_the_mouse_is_underlined() {
     let (_t, mut a) = app();
     let mut term = Terminal::new(TestBackend::new(110, 30)).unwrap();

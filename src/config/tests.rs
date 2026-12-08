@@ -176,6 +176,24 @@ fn a_snippet_in_both_profile_and_host_is_sent_once() {
 }
 
 #[test]
+fn a_snippet_that_a_plugin_forces_goes_last_and_the_user_cannot_take_it_off() {
+    let (tmp, mut cfg) = setup();
+    write_snippet(tmp.path(), "00-nohist", "set +o history").unwrap();
+    cfg.set_prompt("default", None);
+    cfg.enforced.insert("h".into(), Enforced { snippets: vec!["00-nohist".into()], ..Enforced::default() });
+    let rc = build_rc_for_host(tmp.path(), &cfg, "default", "h", false);
+    assert_eq!(rc.matches("# --- 00-nohist ---").count(), 1);
+    assert!(rc.find("# --- 00-nohist ---").unwrap() > rc.find("# --- 20-aliases ---").unwrap(), "it sorts first by name, but a forced snippet goes after the others");
+    assert!(!build_rc_for_host(tmp.path(), &cfg, "default", "other", false).contains("00-nohist"));
+    // the user turns a snippet of the profile off, and the plugin forces it
+    cfg.toggle_host_without("h", "20-aliases");
+    assert!(!build_rc_for_host(tmp.path(), &cfg, "default", "h", false).contains("20-aliases"));
+    cfg.enforced.insert("h".into(), Enforced { snippets: vec!["20-aliases".into()], ..Enforced::default() });
+    let rc = build_rc_for_host(tmp.path(), &cfg, "default", "h", false);
+    assert_eq!(rc.matches("# --- 20-aliases ---").count(), 1, "`without` does not remove a forced snippet");
+}
+
+#[test]
 fn deleting_a_snippet_forgets_it_everywhere() {
     let (_tmp, mut cfg) = setup();
     cfg.toggle_host_snippet("h", "20-aliases");

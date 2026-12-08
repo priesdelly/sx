@@ -233,6 +233,7 @@ Only `alias` is required. The fields of a host are:
 | `meta` | Facts about the host, as text: a map from a key to a value. The search box matches the values. |
 | `profile` | The profile of the host, for example `<plugin>/<name>` for a profile of the plugin. sx enforces it. See [Setting the profile and the environment](#setting-the-profile-and-the-environment). |
 | `env` | The environment of the host. sx enforces it in the same way. |
+| `snippets` | Snippets that the host always gets. They go after the snippets of its profile, and the user cannot take them off. Only snippets of the plugin itself count: `<plugin>/<name>`. |
 | `source` | Where the host came from: `config`, `known_hosts`, `history` or the name of a plugin. sx sets it in what it sends. sx ignores it in what comes back. |
 
 ### The snippets
@@ -308,6 +309,7 @@ The plugin answers:
 | `reason` | With `block`: the text that sx shows to the user. sx removes control characters and keeps 200 characters. |
 | `ssh_args` | With `allow`: ssh arguments for this connection. |
 | `profile`, `env` | With `allow`: the profile and the environment for this connection. sx enforces them in the same way as the fields of a host. See [Setting the profile and the environment](#setting-the-profile-and-the-environment). |
+| `snippets` | With `allow`: snippets of the plugin itself that this connection must get. See [Forcing snippets](#forcing-snippets). |
 
 sx runs this hook before it builds the rc that it sends, so the answer can change what the rc holds.
 
@@ -511,6 +513,25 @@ A value of the hook wins over the value on the host entry, and a later plugin wi
 A plugin that gets a host with a `profile` or an `env` and leaves them out of its answer keeps the values.
 Only a plugin that sets new values changes them.
 They never go to ssh.
+
+### Forcing snippets
+
+A host can carry `snippets`: names of snippets that the host must get.
+Use it when a host needs a snippet that the user's profile cannot know, for example a snippet that switches shell history off on a host that must not keep it.
+
+- Only a snippet of the plugin itself counts, named `<plugin>/<name>`.
+  The plugin must give the snippet in its `snippets` list, and the user must have approved it.
+  sx leaves out any other name.
+  A plugin that needs exact text must give its own snippet, and not rely on a file of the user.
+- The forced snippets go after all the others, in the order the plugin gave.
+  So they run last, and they can undo what an earlier snippet set up.
+- The user cannot take them off.
+  The Hosts page shows them as set, and it does not toggle them.
+- A plugin only adds.
+  A later plugin keeps the snippets of the plugins before it, and an answer with no `snippets` removes nothing.
+- The hook `before_connect` can force snippets in the same way, with `snippets` in its answer.
+
+The same advice as for the profile applies: force a snippet only when the host needs it.
 
 ### No saved list
 

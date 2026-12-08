@@ -214,6 +214,17 @@ fn a_plugin_sets_the_profile_and_the_environment_of_a_host_and_the_next_plugin_s
 }
 
 #[test]
+fn a_plugin_forces_only_its_own_snippets_and_cannot_take_one_away() {
+    let one = interpret(&base(), &[HostItem { snippets: vec!["x/no-history".into(), "y/other".into(), "mine".into()], ..item("beta") }], "x");
+    assert_eq!(one[0].info.snippets, ["x/no-history"], "a snippet of another plugin or of the user is left out");
+    let two = interpret(&one, &[HostItem { snippets: vec!["y/more".into()], ..item("beta") }], "y");
+    assert_eq!(two[0].info.snippets, ["x/no-history", "y/more"], "the next plugin adds, and keeps the first");
+    let three = interpret(&two, &[item("beta")], "z");
+    assert_eq!(three[0].info.snippets, ["x/no-history", "y/more"], "a plugin that says nothing removes nothing");
+    assert!(!valid(&HostItem { snippets: vec!["-x".into()], ..item("a") }));
+}
+
+#[test]
 fn a_profile_or_an_environment_that_looks_like_an_option_drops_the_item() {
     assert!(valid(&HostItem { profile: Some("inv/lean".into()), env: Some("prod".into()), ..item("a") }));
     assert!(!valid(&HostItem { profile: Some("-x".into()), ..item("a") }));

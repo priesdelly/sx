@@ -304,8 +304,8 @@ fn outcome_of(status: std::process::ExitStatus) -> SshOutcome {
 /// Runs `ssh` and adds the session (host, duration, how it ended) to the connection history.
 /// `host` is what the user typed; the history is keyed by [`host_key`] so it lines up with the
 /// host list. `args` are the ssh arguments before sx adds its own, and `enforced` is what plugins
-/// set for hosts. The `before_connect` hooks run first, since they can set the profile and the
-/// environment that go in the payload.
+/// set for hosts. The `before_connect` hooks run first, since they can set the profile, the
+/// environment and the snippets that go in the payload.
 pub fn run_and_record(args: Vec<String>, host: &str, enforced: &std::collections::BTreeMap<String, config::Enforced>) -> SshOutcome {
     let hooked = connect_hooks(host);
     let mut enforced = enforced.clone();
@@ -360,6 +360,11 @@ fn apply_hook(enforced: &mut std::collections::BTreeMap<String, config::Enforced
     }
     if let Some(n) = before.env.as_deref().filter(|n| cfg.env(n).is_some()) {
         e.env = Some(n.to_string());
+    }
+    for s in &before.snippets {
+        if !e.snippets.contains(s) {
+            e.snippets.push(s.clone());
+        }
     }
 }
 

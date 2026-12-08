@@ -41,6 +41,7 @@ pub fn valid(item: &HostItem) -> bool {
         && item.port.is_none_or(|p| p > 0)
         && item.profile.as_deref().is_none_or(|p| safe_word(p, "/"))
         && item.env.as_deref().is_none_or(|e| safe_word(e, "/"))
+        && item.snippets.iter().all(|s| safe_word(s, "/"))
 }
 
 /// The most tags of one host, and the longest tag, key and value. The Hosts page shows them, so they
@@ -88,6 +89,7 @@ pub fn to_item(e: &HostEntry) -> HostItem {
         meta: e.info.meta.clone(),
         profile: e.info.profile.clone(),
         env: e.info.env.clone(),
+        snippets: e.info.snippets.clone(),
         source: Some(e.source.label().to_string()),
     }
 }
@@ -205,6 +207,13 @@ pub fn interpret(current: &[HostEntry], items: &[HostItem], plugin: &str) -> Vec
             }
             if item.env.is_some() {
                 e.info.env.clone_from(&item.env);
+            }
+            // A plugin adds snippets of its own, and cannot take away what is there.
+            let own = format!("{plugin}/");
+            for s in item.snippets.iter().filter(|s| s.starts_with(&own)) {
+                if !e.info.snippets.contains(s) {
+                    e.info.snippets.push(s.clone());
+                }
             }
             e
         })

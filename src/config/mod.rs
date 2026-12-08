@@ -280,6 +280,8 @@ pub struct Config {
 pub struct Enforced {
     pub profile: Option<String>,
     pub env: Option<String>,
+    /// Snippets that go last in the payload. The user cannot take them off.
+    pub snippets: Vec<String>,
 }
 
 fn default_profile_name() -> String {
@@ -373,7 +375,8 @@ impl Config {
             .filter_map(|h| {
                 let profile = h.info.profile.clone().filter(|p| self.profile(p).is_some());
                 let env = h.info.env.clone().filter(|e| self.env(e).is_some());
-                (profile.is_some() || env.is_some()).then(|| (h.alias.clone(), Enforced { profile, env }))
+                let snippets = h.info.snippets.clone();
+                (profile.is_some() || env.is_some() || !snippets.is_empty()).then(|| (h.alias.clone(), Enforced { profile, env, snippets }))
             })
             .collect();
         self.enforced = enforced;
@@ -513,6 +516,11 @@ impl Config {
     /// The snippets of a host's profile that the host does not get.
     pub fn host_without(&self, host: &str) -> &[String] {
         self.hosts.get(host).map_or(&[], |h| h.without.as_slice())
+    }
+
+    /// The snippets that a plugin forces for a host. They go after all the others.
+    pub fn host_forced(&self, host: &str) -> &[String] {
+        self.enforced.get(host).map_or(&[], |e| e.snippets.as_slice())
     }
 
     /// A host's extra snippets.

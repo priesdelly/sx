@@ -30,6 +30,8 @@ class Host(_HostBase, total=False):
     # Leave profile and env out unless you must set them: sx enforces them.
     profile: str
     env: str
+    # Snippets of this plugin (<plugin>/<name>) that the host must get. The user cannot take them off.
+    snippets: list[str]
     # Where the host came from. sx sets it in what it sends, and ignores it in what comes back.
     source: str
 
@@ -91,6 +93,8 @@ class HookDecision(TypedDict, total=False):
     # Leave profile and env out unless you must set them: sx enforces them for this connection.
     profile: str
     env: str
+    # Snippets of this plugin (<plugin>/<name>) that this connection must get.
+    snippets: list[str]
 
 
 class PluginError(Exception):

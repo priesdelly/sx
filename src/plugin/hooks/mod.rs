@@ -53,6 +53,8 @@ pub struct Before {
     /// sets one wins. sx has not checked that they exist.
     pub profile: Option<String>,
     pub env: Option<String>,
+    /// The snippets that the plugins force for this connection, each one a snippet of its own plugin.
+    pub snippets: Vec<String>,
     /// What went wrong with a plugin, one line each. The connection goes on.
     pub warnings: Vec<String>,
 }
@@ -109,7 +111,7 @@ fn reason_text(s: &str) -> String {
 /// Asks the plugins in order. The first one that says `block` ends it. The ssh arguments of the
 /// others add up.
 pub fn before_with(plugins: &[(String, PluginSpec)], target: &Target, make: &mut dyn FnMut(&str, &PluginSpec) -> Box<dyn Transport>) -> Before {
-    let mut out = Before { verdict: Verdict::Allow, ssh_args: Vec::new(), profile: None, env: None, warnings: Vec::new() };
+    let mut out = Before { verdict: Verdict::Allow, ssh_args: Vec::new(), profile: None, env: None, snippets: Vec::new(), warnings: Vec::new() };
     for (name, spec) in plugins {
         let mut transport = make(name, spec);
         let request = Request::BeforeConnect {
@@ -136,7 +138,7 @@ pub fn before_with(plugins: &[(String, PluginSpec)], target: &Target, make: &mut
                 out.verdict = Verdict::Block { plugin: name.clone(), reason: reason_text(&reason) };
                 return out;
             }
-            Some(Reply::BeforeConnect { action: HookAction::Allow, ssh_args, profile, env, .. }) => {
+            Some(Reply::BeforeConnect { action: HookAction::Allow, ssh_args, profile, env, snippets, .. }) => {
                 match check_ssh_args(&ssh_args) {
                     Ok(()) => out.ssh_args.extend(ssh_args),
                     Err(e) => out.warnings.push(format!("{name}: its ssh arguments are left out: {e}")),
@@ -144,6 +146,12 @@ pub fn before_with(plugins: &[(String, PluginSpec)], target: &Target, make: &mut
                 let word = |s: &String| !s.is_empty() && s.len() <= 255 && s.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '/'));
                 out.profile = profile.filter(word).or(out.profile.take());
                 out.env = env.filter(word).or(out.env.take());
+                let own = format!("{name}/");
+                for s in snippets.into_iter().filter(|s| word(s) && s.starts_with(&own)) {
+                    if !out.snippets.contains(&s) {
+                        out.snippets.push(s);
+                    }
+                }
             }
             Some(Reply::Error { code, message }) => out.warnings.push(format!("{name}: the plugin refused: {} ({message})", code.as_str())),
             _ => out.warnings.push(format!("{name}: the plugin did not answer the hook")),
