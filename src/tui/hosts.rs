@@ -152,17 +152,21 @@ fn marked_spans(text: &str, width: u16, marked: &[usize], base: Style) -> Vec<Sp
 const MAX_POPUP_HEIGHT: u16 = 16;
 
 impl App {
-    /// Indices into `self.hosts` that match the filter, in the configured sort order.
+    /// Indices into `self.hosts` that match the filter: a host named exactly as typed first,
+    /// then hosts that hold the text as a whole, then the other matches, each in the configured sort order.
     pub(super) fn visible(&self) -> Vec<usize> {
         let (_, needle) = self.filter_parts();
-        let mut idx: Vec<usize> = (0..self.hosts.len())
-            .filter(|&i| {
+        let mut idx: Vec<(u8, usize)> = (0..self.hosts.len())
+            .filter_map(|i| {
                 let h = &self.hosts[i];
-                fuzzy(needle, &format!("{} {}", h.alias, self.target_of(h))) || h.info.contains(needle)
+                let hay = format!("{} {}", h.alias, self.target_of(h));
+                let exact = [Some(&h.alias), h.hostname.as_ref()].into_iter().flatten().any(|n| n.eq_ignore_ascii_case(needle));
+                let rank = if exact { 0 } else if hay.to_lowercase().contains(&needle.to_lowercase()) { 1 } else { 2 };
+                fuzzy(needle, &hay).then_some((rank, i))
             })
             .collect();
-        idx.sort_by(|&a, &b| self.compare(a, b));
-        idx
+        idx.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| self.compare(a.1, b.1)));
+        idx.into_iter().map(|(_, i)| i).collect()
     }
 
     /// The search text as `(user, host part)`: `root@web` means "connect to the host matching `web`
