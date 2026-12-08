@@ -287,6 +287,8 @@ pub struct App {
     popup_drag: Option<(u16, u16)>,
     /// The text box that a drag of the mouse is selecting in, from the click that started it.
     text_drag: Option<TextDrag>,
+    /// The tab under the mouse, which is drawn underlined.
+    hover_tab: Option<usize>,
     /// Where the private keys offered for the identity file are looked up (`~/.ssh`).
     ssh_dir: Option<PathBuf>,
     /// The home directory, where `.ssh` is read again when the plugins have answered.
@@ -362,6 +364,7 @@ impl App {
             popup_offset: (0, 0),
             popup_drag: None,
             text_drag: None,
+            hover_tab: None,
             ssh_dir: config::home_dir().map(|h| h.join(".ssh")),
             home: config::home_dir(),
             plugin_rx: None,
@@ -652,6 +655,7 @@ impl App {
 
     fn on_mouse(&mut self, m: MouseEvent) {
         let (x, y) = (m.column, m.row);
+        self.hover_tab = self.hits.tabs.iter().position(|r| r.contains(ratatui::layout::Position::new(x, y)));
         // A question is modal: a click is not an answer, so it blinks.
         if matches!(self.mode, Mode::Confirm(_)) {
             if matches!(m.kind, MouseEventKind::Down(_)) {
@@ -750,7 +754,15 @@ impl App {
     fn draw_tabs(&mut self, f: &mut Frame, area: Rect) {
         let block = Block::bordered().title(format!(" sx {} ", env!("CARGO_PKG_VERSION")));
         let inner = block.inner(area);
-        let tabs = Tabs::new(TAB_TITLES)
+        let titles: Vec<Line> = TAB_TITLES
+            .iter()
+            .enumerate()
+            .map(|(i, t)| {
+                let style = if self.hover_tab == Some(i) { Style::new().add_modifier(Modifier::UNDERLINED) } else { Style::new() };
+                Line::styled(*t, style)
+            })
+            .collect();
+        let tabs = Tabs::new(titles)
             .select(self.tab.index())
             .highlight_style(Style::new().fg(Color::Black).bg(Color::Cyan))
             .block(block);

@@ -3196,6 +3196,23 @@ fn plugin_host(alias: &str) -> HostEntry {
 }
 
 #[test]
+fn a_tab_under_the_mouse_is_underlined() {
+    let (_t, mut a) = app();
+    let mut term = Terminal::new(TestBackend::new(110, 30)).unwrap();
+    term.draw(|f| a.draw(f)).unwrap();
+    let r = a.hits.tabs[1];
+    let underlined = |term: &Terminal<TestBackend>, x: u16, y: u16| term.backend().buffer()[(x, y)].modifier.contains(Modifier::UNDERLINED);
+    assert!(!underlined(&term, r.x + 1, r.y));
+    a.on_event(Event::Mouse(MouseEvent { kind: MouseEventKind::Moved, column: r.x + 1, row: r.y, modifiers: KeyModifiers::NONE }));
+    term.draw(|f| a.draw(f)).unwrap();
+    assert!(underlined(&term, r.x + 1, r.y));
+    assert!(!underlined(&term, a.hits.tabs[0].x + 1, r.y));
+    a.on_event(Event::Mouse(MouseEvent { kind: MouseEventKind::Moved, column: 0, row: 20, modifiers: KeyModifiers::NONE }));
+    term.draw(|f| a.draw(f)).unwrap();
+    assert!(!underlined(&term, r.x + 1, r.y));
+}
+
+#[test]
 fn the_profile_and_the_environment_of_a_plugin_host_cannot_be_changed_in_the_list() {
     let mut web = plugin_host("web1");
     web.info.profile = Some("minimal".into());
