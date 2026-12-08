@@ -214,30 +214,13 @@ You cannot change it, rename it or delete it.
 ### Plugins page
 
 The Plugins page lists the plugins in the order they run.
-A row shows if the plugin is on, off or changed, the capabilities you approved, and its command.
-A plugin is changed when it gives other content than you approved.
-The detail box under the list shows what the plugin gave at the last refresh.
 
 ![The Plugins page](demo/screens/plugins.png)
 
-#### Keys
-
-- `Space` turns the selected plugin on or off, and so does a double click.
-  To turn one on, sx starts the plugin and shows what it can do and what it gives.
-  `y` allows it, `Up` and `Down` scroll the text, and any other key cancels.
-  On a changed plugin, `Space` shows the new content for you to approve.
-- `Shift-Up` and `Shift-Down` move the plugin in the order.
-- `Ctrl-N` opens a form to add a plugin.
-  Choose how sx reaches it (a command or a WebSocket URL), type the command or the URL, and for a URL the token, if the server needs one.
-  The form hides the token as you type it.
-  `Enter` starts the plugin and shows what it can do. `y` saves it as on, under the name that it gives, and any other key cancels.
-  `Tab` moves between the fields.
-  For an argument with a space in it, use `sx plugin add`.
-- `Ctrl-D` removes the plugin.
-- `Ctrl-R` asks the plugins that are on for their hosts and their content now.
-
-sx waits for the plugin while it shows the review, so a slow plugin makes the page wait.
-sx asks the plugins for their hosts and content in the background when the TUI starts.
+> `sx` waits for the plugin while it shows the review.
+>
+> When the TUI starts, sx asks the plugins for their hosts and content in the background.
+> A slow plugin makes the page wait.
 
 ## Configurations
 
