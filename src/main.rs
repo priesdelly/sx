@@ -115,8 +115,9 @@ fn run_sx() -> ExitCode {
     }
     let enforced;
     (args, enforced) = with_plugin_args(args);
-    let ssh_args = prepare_args_with(args, &enforced);
     if dry_run {
+        // The hooks of the plugins do not run: they may have effects, and a dry run changes nothing.
+        let ssh_args = prepare_args_with(args, &enforced);
         println!("ssh {}", ssh_args.iter().map(|a| format!("{a:?}")).collect::<Vec<_>>().join(" "));
         return ExitCode::SUCCESS;
     }
@@ -128,7 +129,7 @@ fn run_sx() -> ExitCode {
         mark_used(&dir, &host);
     }
     // `as u8` would wrap a Windows status such as 0x100 to 0 (success).
-    ExitCode::from(u8::try_from(run_and_record(&ssh_args, &host).code()).unwrap_or(1))
+    ExitCode::from(u8::try_from(run_and_record(args, &host, &enforced).code()).unwrap_or(1))
 }
 
 /// Removes `--options NAME` (or `--options=NAME`) from anywhere in `args`, up to a `--`, and returns
@@ -302,10 +303,12 @@ fn outcome_of(status: std::process::ExitStatus) -> SshOutcome {
 
 /// Runs `ssh` and adds the session (host, duration, how it ended) to the connection history.
 /// `host` is what the user typed; the history is keyed by [`host_key`] so it lines up with the
-/// host list.
-pub fn run_and_record(args: &[String], host: &str) -> SshOutcome {
+/// host list. `args` are the ssh arguments before sx adds its own, and `enforced` is what plugins
+/// set for hosts. The `before_connect` hooks run first, since they can set the profile and the
+/// environment that go in the payload.
+pub fn run_and_record(args: Vec<String>, host: &str, enforced: &std::collections::BTreeMap<String, config::Enforced>) -> SshOutcome {
     let hooked = connect_hooks(host);
-    let mut args = args.to_vec();
+    let mut enforced = enforced.clone();
     if let Some(h) = &hooked {
         for line in &h.before.warnings {
             log::warn(format!("plugin {line}"));
@@ -314,9 +317,13 @@ pub fn run_and_record(args: &[String], host: &str) -> SshOutcome {
             log::error(format!("the plugin {plugin} refused the connection to {host}: {reason}"));
             return SshOutcome::Blocked;
         }
-        if let Some(at) = host_index(&args) {
-            args.splice(at..at, h.before.ssh_args.iter().cloned());
-        }
+        apply_hook(&mut enforced, &h.cfg, host, &h.before);
+    }
+    let mut args = prepare_args_with(args, &enforced);
+    if let Some(h) = &hooked
+        && let Some(at) = host_index(&args)
+    {
+        args.splice(at..at, h.before.ssh_args.iter().cloned());
     }
     let args = args.as_slice();
     let started = std::time::Instant::now();
@@ -342,6 +349,18 @@ pub fn run_and_record(args: &[String], host: &str) -> SshOutcome {
         let _ = history::append(&dir, &entry);
     }
     outcome
+}
+
+/// Puts what the hooks set for this connection over what the plugins set for the host. A profile or
+/// an environment that does not exist is left out, as it is for a host.
+fn apply_hook(enforced: &mut std::collections::BTreeMap<String, config::Enforced>, cfg: &config::Config, host: &str, before: &plugin::hooks::Before) {
+    let e = enforced.entry(host_key(cfg, host)).or_default();
+    if let Some(p) = before.profile.as_deref().filter(|p| cfg.profile(p).is_some()) {
+        e.profile = Some(p.to_string());
+    }
+    if let Some(n) = before.env.as_deref().filter(|n| cfg.env(n).is_some()) {
+        e.env = Some(n.to_string());
+    }
 }
 
 /// What the connection hooks of the plugins decided, with what the later call needs.

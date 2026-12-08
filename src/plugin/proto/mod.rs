@@ -136,12 +136,17 @@ pub enum Reply {
     },
     /// The answer to `before_connect`. `block` refuses the connection and `reason` says why.
     /// `ssh_args` are options that sx checks, and then adds after the ones of the user.
+    /// With `allow`, `profile` and `env` are enforced for this connection, as the same fields of a host are.
     BeforeConnect {
         action: HookAction,
         #[serde(default)]
         reason: String,
         #[serde(default)]
         ssh_args: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        profile: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        env: Option<String>,
     },
     AfterDisconnect {},
     Error { code: ErrorCode, message: String },

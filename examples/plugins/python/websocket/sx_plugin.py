@@ -88,6 +88,9 @@ class HookDecision(TypedDict, total=False):
     reason: str
     # Options for ssh. sx checks them, and refuses the list when one is not allowed.
     ssh_args: list[str]
+    # Leave profile and env out unless you must set them: sx enforces them for this connection.
+    profile: str
+    env: str
 
 
 class PluginError(Exception):

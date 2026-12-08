@@ -117,6 +117,8 @@ export interface BeforeConnectReply {
   action: "allow" | "block";
   reason?: string;
   ssh_args?: string[];
+  profile?: string;
+  env?: string;
 }
 
 export interface AfterDisconnectReply {
@@ -152,6 +154,10 @@ export interface HookDecision {
   reason?: string;
   /** Options for ssh. sx checks them, and refuses the list when one is not allowed. */
   ssh_args?: string[];
+  /** Leave it out unless you must set it: sx enforces it for this connection. */
+  profile?: string;
+  /** Leave it out unless you must set it: sx enforces it for this connection. */
+  env?: string;
 }
 
 /** What a plugin can provide. Each one is a capability that the user approves. */

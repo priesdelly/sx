@@ -26,11 +26,11 @@ fn fixed(answer: Result<Reply, PluginError>) -> Fixed {
 }
 
 fn allow(args: &[&str]) -> Reply {
-    Reply::BeforeConnect { action: HookAction::Allow, reason: String::new(), ssh_args: args.iter().map(|a| a.to_string()).collect() }
+    Reply::BeforeConnect { action: HookAction::Allow, reason: String::new(), ssh_args: args.iter().map(|a| a.to_string()).collect(), profile: None, env: None }
 }
 
 fn block(reason: &str) -> Reply {
-    Reply::BeforeConnect { action: HookAction::Block, reason: reason.into(), ssh_args: vec![] }
+    Reply::BeforeConnect { action: HookAction::Block, reason: reason.into(), ssh_args: vec![], profile: None, env: None }
 }
 
 fn on(cap: &str) -> PluginSpec {
@@ -107,6 +107,20 @@ fn a_plugin_that_did_not_declare_the_hook_is_not_used() {
     let got = ask(vec![("a", f)]);
     assert_eq!(got.verdict, Verdict::Allow);
     assert!(got.warnings[0].contains("does not offer"), "{:?}", got.warnings);
+}
+
+#[test]
+fn a_hook_sets_the_profile_and_the_environment() {
+    let set = |profile: Option<&str>, env: Option<&str>| Reply::BeforeConnect {
+        action: HookAction::Allow,
+        reason: String::new(),
+        ssh_args: vec![],
+        profile: profile.map(String::from),
+        env: env.map(String::from),
+    };
+    let got = ask(vec![("a", fixed(Ok(set(Some("a/lean"), Some("prod"))))), ("b", fixed(Ok(set(None, Some("a/live")))))]);
+    assert_eq!(got.profile.as_deref(), Some("a/lean"));
+    assert_eq!(got.env.as_deref(), Some("a/live"), "the last plugin that sets one wins");
 }
 
 #[test]

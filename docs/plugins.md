@@ -307,6 +307,9 @@ The plugin answers:
 | `action` | `allow` or `block`. |
 | `reason` | With `block`: the text that sx shows to the user. sx removes control characters and keeps 200 characters. |
 | `ssh_args` | With `allow`: ssh arguments for this connection. |
+| `profile`, `env` | With `allow`: the profile and the environment for this connection. sx enforces them in the same way as the fields of a host. See [Setting the profile and the environment](#setting-the-profile-and-the-environment). |
+
+sx runs this hook before it builds the rc that it sends, so the answer can change what the rc holds.
 
 ### after_disconnect
 
@@ -500,6 +503,10 @@ The Hosts page does not let the user change them for that host, and a `before_co
 The user cannot tell why the choice does not work, and cannot turn it off except by disabling the plugin.
 Leave both fields out, and the user keeps full control.
 Set them only when the plugin must guarantee them, for example when a host must always show the badge of its environment.
+
+The hook `before_connect` can set them too, for one connection.
+The plugin then decides from what the hook sees, for example from the user.
+A value of the hook wins over the value on the host entry, and a later plugin wins over an earlier one.
 
 A plugin that gets a host with a `profile` or an `env` and leaves them out of its answer keeps the values.
 Only a plugin that sets new values changes them.
