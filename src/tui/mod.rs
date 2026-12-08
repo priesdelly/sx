@@ -232,6 +232,8 @@ pub struct App {
     /// The search box: one line, edited with the same editor as the snippets.
     filter: Editor,
     host_state: ListState,
+    /// An arrow key or a click moved the host cursor since the search text last changed.
+    host_picked: bool,
     snippets: Vec<String>,
     snip_state: ListState,
     editor: Editor,
@@ -330,6 +332,7 @@ impl App {
             mode: Mode::Normal,
             filter: Editor::from_text(""),
             host_state: ListState::default().with_selected(Some(0)),
+            host_picked: false,
             snippets,
             snip_state: ListState::default().with_selected(Some(0)),
             editor: Editor::from_text(""),

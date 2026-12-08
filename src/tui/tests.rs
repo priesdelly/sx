@@ -328,8 +328,20 @@ fn search_filters_and_enter_connects() {
     let (_t, mut app) = app();
     typed(&mut app, "bet");
     render(&mut app);
+    key(&mut app, KeyCode::Down);
     key(&mut app, KeyCode::Enter);
     assert_eq!(app.pending_connect, Some(vec!["beta".to_string()]));
+    app.pending_connect = None;
+    app.set_filter("beta");
+    render(&mut app);
+    key(&mut app, KeyCode::Enter);
+    assert_eq!(app.pending_connect, Some(vec!["beta".to_string()]), "a name typed in full is picked");
+    app.pending_connect = None;
+    app.set_filter("bet");
+    app.host_picked = false;
+    render(&mut app);
+    key(&mut app, KeyCode::Enter);
+    assert_eq!(app.pending_connect, Some(vec!["bet".to_string()]), "part of a name connects to the text");
 }
 
 #[test]
@@ -2020,12 +2032,11 @@ fn a_one_off_connect_builds_on_the_saved_options_only_through_the_form() {
 }
 
 #[test]
-fn a_typed_user_at_host_picks_the_matching_host_and_the_user() {
+fn a_typed_user_at_host_picks_the_host_named_exactly_and_the_user() {
     let (_t, mut app) = app();
-    typed(&mut app, "root@bet");
+    typed(&mut app, "root@beta");
     let screen = render(&mut app);
     assert!(screen.contains("connect as root"), "{screen}");
-    assert_eq!(app.visible().len(), 1, "only beta matches `bet`");
     key(&mut app, KeyCode::Enter);
     assert_eq!(app.pending_connect, Some(["-l", "root", "beta"].map(String::from).to_vec()));
 
@@ -2036,22 +2047,31 @@ fn a_typed_user_at_host_picks_the_matching_host_and_the_user() {
 }
 
 #[test]
-fn a_host_that_holds_the_search_text_comes_before_a_loose_match() {
-    let (_t, mut app) = app_with(vec![
-        host("git-runner001.lan", "10.0.0.1"),
-        host("git001.lan", "10.0.0.2"),
-        host("web10", "10.0.0.3"),
-        host("web1", "10.0.0.4"),
-    ]);
-    app.cfg.mark_used("git-runner001.lan");
-    app.cfg.mark_used("web10");
-    typed(&mut app, "root@git001.lan");
+fn a_typed_user_at_part_of_a_name_connects_to_the_text_until_an_arrow_key() {
+    let (_t, mut app) = app_with(vec![host("portainer1", "10.0.0.1"), host("portainer2", "10.0.0.2")]);
+    typed(&mut app, "root@portainer");
+    assert_eq!(app.visible().len(), 2, "both are listed");
     key(&mut app, KeyCode::Enter);
-    assert_eq!(app.pending_connect, Some(["-l", "root", "git001.lan"].map(String::from).to_vec()), "a loose match used last does not win");
-    app.set_filter("web1");
-    assert_eq!(app.hosts[app.visible()[0]].alias, "web1", "the exact name comes first");
-    app.set_filter("");
-    assert_eq!(app.hosts[app.visible()[0]].alias, "git-runner001.lan", "no search keeps the sort order");
+    assert_eq!(app.pending_connect, Some(["root@portainer"].map(String::from).to_vec()));
+    app.pending_connect = None;
+    key(&mut app, KeyCode::Down);
+    key(&mut app, KeyCode::Enter);
+    assert_eq!(app.pending_connect, Some(["-l", "root", "portainer1"].map(String::from).to_vec()));
+}
+
+#[test]
+fn a_typed_user_at_new_host_connects_to_it_not_to_a_loose_match() {
+    let (_t, mut app) = app_with(vec![host("prod-es-common-old.example.com.au", "10.0.0.1")]);
+    typed(&mut app, "me@prod-es-common.example.com");
+    assert_eq!(app.visible().len(), 1, "the loose match is still listed");
+    assert_eq!(app.selected_host(), None, "but it is not picked");
+    key(&mut app, KeyCode::Enter);
+    assert_eq!(app.pending_connect, Some(["me@prod-es-common.example.com"].map(String::from).to_vec()));
+    app.pending_connect = None;
+    key(&mut app, KeyCode::Down);
+    assert_eq!(app.selected_host(), Some(0), "an arrow key picks the first row");
+    key(&mut app, KeyCode::Enter);
+    assert_eq!(app.pending_connect, Some(["-l", "me", "prod-es-common-old.example.com.au"].map(String::from).to_vec()));
 }
 
 #[test]
@@ -2552,6 +2572,7 @@ fn ctrl_t_takes_the_suggestion_first_and_then_moves_through_the_environments() {
     with_envs(&mut app);
     typed(&mut app, "prod");
     assert_eq!(order(&app), ["web-prod-1"]);
+    key(&mut app, KeyCode::Down);
     assert!(render(&mut app).contains("prod?"), "the name matches a pattern, so prod is suggested");
 
     ctrl(&mut app, 't');
@@ -3102,12 +3123,13 @@ fn an_environment_that_confirms_asks_before_connecting_and_others_do_not() {
 
     typed(&mut app, "alp");
     render(&mut app);
+    key(&mut app, KeyCode::Down);
     key(&mut app, KeyCode::Enter);
     assert_eq!(app.pending_connect, Some(vec!["alpha".to_string()]), "qa does not ask");
 
     app.pending_connect = None;
     app.set_filter("");
-    typed(&mut app, "bet");
+    typed(&mut app, "beta");
     render(&mut app);
     key(&mut app, KeyCode::Enter);
     assert!(app.pending_connect.is_none(), "waits for the answer");

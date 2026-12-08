@@ -277,7 +277,20 @@ impl App {
         self.change_sort(|cfg| cfg.sort_reverse = !cfg.sort_reverse);
     }
 
+    /// True when text is typed, no host is named exactly that, and no arrow key or click moved the cursor
+    /// since the text changed. Then nothing is selected, and Enter connects to the typed text.
+    pub(super) fn typed_target(&self) -> bool {
+        let (_, needle) = self.filter_parts();
+        if needle.is_empty() || self.host_picked {
+            return false;
+        }
+        !self.hosts.iter().any(|h| [Some(&h.alias), h.hostname.as_ref()].into_iter().flatten().any(|n| n.eq_ignore_ascii_case(needle)))
+    }
+
     pub(super) fn selected_host(&self) -> Option<usize> {
+        if self.typed_target() {
+            return None;
+        }
         let vis = self.visible();
         self.host_state.selected().and_then(|s| vis.get(s).copied())
     }
@@ -419,18 +432,43 @@ impl App {
         let before = self.filter_text().to_string();
         if common_key(&mut self.filter, k, false) {
             if self.filter_text() != before {
+                self.host_picked = false;
                 self.host_state.select(Some(0));
             }
             return;
         }
         let len = self.visible().len();
+        if self.typed_target() && matches!(k.code, KeyCode::Up | KeyCode::Down) {
+            // The first arrow press enters the list at its top.
+            self.host_picked = true;
+            self.host_state.select(Some(0));
+            return;
+        }
         match k.code {
-            KeyCode::Up => Self::move_sel(&mut self.host_state, len, -1),
-            KeyCode::Down => Self::move_sel(&mut self.host_state, len, 1),
-            KeyCode::PageUp => Self::move_sel(&mut self.host_state, len, -10),
-            KeyCode::PageDown => Self::move_sel(&mut self.host_state, len, 10),
-            KeyCode::Home => self.host_state.select(Some(0)),
-            KeyCode::End => Self::move_sel(&mut self.host_state, len, len as isize),
+            KeyCode::Up => {
+                self.host_picked = true;
+                Self::move_sel(&mut self.host_state, len, -1);
+            }
+            KeyCode::Down => {
+                self.host_picked = true;
+                Self::move_sel(&mut self.host_state, len, 1);
+            }
+            KeyCode::PageUp => {
+                self.host_picked = true;
+                Self::move_sel(&mut self.host_state, len, -10);
+            }
+            KeyCode::PageDown => {
+                self.host_picked = true;
+                Self::move_sel(&mut self.host_state, len, 10);
+            }
+            KeyCode::Home => {
+                self.host_picked = true;
+                self.host_state.select(Some(0));
+            }
+            KeyCode::End => {
+                self.host_picked = true;
+                Self::move_sel(&mut self.host_state, len, len as isize);
+            }
             KeyCode::Enter => self.connect_selected(),
             KeyCode::Char('f') if ctrl => self.toggle_favorite_of_selected(),
             KeyCode::Char('p') if ctrl => self.cycle_profile_of_selected(true),
@@ -444,14 +482,17 @@ impl App {
             KeyCode::Right => self.filter.right(),
             KeyCode::Char(c) if !ctrl => {
                 self.filter.insert_char(c);
+                self.host_picked = false;
                 self.host_state.select(Some(0));
             }
             KeyCode::Backspace => {
                 self.filter.backspace();
+                self.host_picked = false;
                 self.host_state.select(Some(0));
             }
             KeyCode::Delete => {
                 self.filter.delete();
+                self.host_picked = false;
                 self.host_state.select(Some(0));
             }
             KeyCode::Esc => {
@@ -464,6 +505,7 @@ impl App {
                         _ => String::new(),
                     };
                     self.set_filter(&keep);
+                    self.host_picked = false;
                     self.host_state.select(Some(0));
                 }
             }
@@ -474,6 +516,7 @@ impl App {
     pub(super) fn mouse_hosts(&mut self, x: u16, y: u16, wheel: Option<isize>, click: bool) {
         let len = self.visible().len();
         if let Some(d) = wheel {
+            self.host_picked = true;
             return Self::move_sel(&mut self.host_state, len, d);
         }
         let (head, list) = (self.hits.hosts_head, self.hits.hosts_list);
@@ -493,6 +536,7 @@ impl App {
         if i >= len {
             return;
         }
+        self.host_picked = true;
         self.host_state.select(Some(i));
         let col = x - list.x;
         let cols = self.hits.cols;
@@ -656,7 +700,9 @@ impl App {
             })
             .collect();
         let list = List::new(items).highlight_style(Style::new().add_modifier(Modifier::REVERSED));
-        if self.host_state.selected().is_none_or(|s| s >= vis.len()) {
+        if self.typed_target() {
+            self.host_state.select(None); // no row is picked: Enter uses the typed text
+        } else if self.host_state.selected().is_none_or(|s| s >= vis.len()) {
             self.host_state.select(Some(0));
         }
         f.render_stateful_widget(list, rows_a, &mut self.host_state);

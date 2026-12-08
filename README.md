@@ -126,7 +126,10 @@ The Hosts page lists the servers you can connect to.
 It reads them from `~/.ssh/config`, `~/.ssh/known_hosts` and the hosts you used before, and from the plugins that are on.
 The `source` column shows which one a host came from, and for a plugin host it shows a `⊕` mark and the name of the plugin.
 
-Type to filter the list, and press `Enter` to connect to the selected host.
+Type to filter the list.
+A host with the exact name you typed is selected, and `Enter` connects to it.
+For part of a name, nothing is selected, and `Enter` connects to the text you typed.
+Press `Up` or `Down` to select a host from the list.
 A host with the exact name you typed comes first.
 Hosts that contain the text you typed come next, before looser matches.
 Type `user@web` to filter on `web` and connect as `user`.
