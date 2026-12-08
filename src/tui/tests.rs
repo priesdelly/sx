@@ -2023,6 +2023,25 @@ fn a_typed_user_at_host_picks_the_matching_host_and_the_user() {
 }
 
 #[test]
+fn a_host_that_holds_the_search_text_comes_before_a_loose_match() {
+    let (_t, mut app) = app_with(vec![
+        host("git-runner001.lan", "10.0.0.1"),
+        host("git001.lan", "10.0.0.2"),
+        host("web10", "10.0.0.3"),
+        host("web1", "10.0.0.4"),
+    ]);
+    app.cfg.mark_used("git-runner001.lan");
+    app.cfg.mark_used("web10");
+    typed(&mut app, "root@git001.lan");
+    key(&mut app, KeyCode::Enter);
+    assert_eq!(app.pending_connect, Some(["-l", "root", "git001.lan"].map(String::from).to_vec()), "a loose match used last does not win");
+    app.set_filter("web1");
+    assert_eq!(app.hosts[app.visible()[0]].alias, "web1", "the exact name comes first");
+    app.set_filter("");
+    assert_eq!(app.hosts[app.visible()[0]].alias, "git-runner001.lan", "no search keeps the sort order");
+}
+
+#[test]
 fn esc_clears_the_host_of_a_user_at_host_search_first() {
     let (_t, mut app) = app();
     typed(&mut app, "root@bet");
