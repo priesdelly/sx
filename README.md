@@ -218,6 +218,8 @@ A row shows if the plugin is on, off or changed, the capabilities you approved, 
 A plugin is changed when it gives other content than you approved.
 The detail box under the list shows what the plugin gave at the last refresh.
 
+![The Plugins page](demo/screens/plugins.png)
+
 #### Keys
 
 - `Space` turns the selected plugin on or off, and so does a double click.
