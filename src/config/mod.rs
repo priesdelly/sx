@@ -206,7 +206,7 @@ fn is_default_sort(k: &SortKey) -> bool {
     *k == SortKey::Smart
 }
 
-/// How the host list is ordered. `Smart` = favorites first, then most recently used, then name.
+/// How the host list is ordered. `Smart` = favorites first, then name.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum SortKey {

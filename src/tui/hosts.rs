@@ -204,10 +204,7 @@ impl App {
         match self.cfg.sort {
             SortKey::Smart => {
                 let fav = |p: Option<&config::HostPrefs>| p.is_some_and(|p| p.favorite);
-                fav(pb)
-                    .cmp(&fav(pa))
-                    .then(used(pb).cmp(&used(pa)))
-                    .then_with(by_name)
+                fav(pb).cmp(&fav(pa)).then_with(by_name)
             }
             SortKey::Host => directed(by_name()),
             SortKey::Target => directed(

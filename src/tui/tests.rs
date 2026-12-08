@@ -1577,12 +1577,13 @@ fn tiny_terminal_does_not_panic() {
 }
 
 #[test]
-fn default_sort_is_favorites_then_recent_then_name() {
+fn default_sort_is_favorites_then_name() {
     let (_t, mut app) = sortable();
     assert_eq!(order(&app), ["amy", "Bob", "zed"]);
     app.cfg.mark_used("zed");
-    app.cfg.toggle_favorite("Bob");
-    assert_eq!(order(&app), ["Bob", "zed", "amy"]);
+    assert_eq!(order(&app), ["amy", "Bob", "zed"], "a recent connection does not move a host");
+    app.cfg.toggle_favorite("zed");
+    assert_eq!(order(&app), ["zed", "amy", "Bob"]);
 }
 
 #[test]
