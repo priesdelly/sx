@@ -2334,7 +2334,7 @@ fn the_options_form_takes_clicks_on_fields_and_sets_but_not_on_hints() {
 }
 
 #[test]
-fn a_click_outside_the_options_form_closes_it_and_the_wheel_moves_the_focus() {
+fn a_click_outside_the_options_form_closes_it_and_the_wheel_leaves_the_focus_alone() {
     let (_t, mut app) = app();
     ctrl(&mut app, 'o');
     render(&mut app);
@@ -2345,10 +2345,9 @@ fn a_click_outside_the_options_form_closes_it_and_the_wheel_moves_the_focus() {
         modifiers: KeyModifiers::NONE,
     }));
     typed(&mut app, "root");
-    key(&mut app, KeyCode::Char('s'));
     ctrl(&mut app, 's');
-    assert_eq!(app.cfg.hosts["alpha"].port, "", "the wheel moved to the port, which takes digits only");
-    assert_eq!(app.cfg.hosts["alpha"].user, "", "nothing typed went to the user");
+    assert_eq!(app.cfg.hosts["alpha"].user, "root", "the wheel did not move off the user");
+    assert_eq!(app.cfg.hosts["alpha"].port, "");
 
     ctrl(&mut app, 'o');
     render(&mut app);

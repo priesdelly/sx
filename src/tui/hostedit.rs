@@ -817,10 +817,8 @@ impl App {
                 return;
             }
         }
-        if let Some(d) = wheel {
-            if form.naming.is_none() {
-                form.focus = form.step_focus(d.signum());
-            }
+        if wheel.is_some() {
+            // The wheel only moves the open pick list, above. It does not change the field.
         } else if let Some((_, key)) = self.hits.form_arrows.iter().find(|(r, _)| inside(*r, x, y)) {
             return self.on_key_host_form(*key, form);
         } else if !inside(self.hits.form_area, x, y) {
