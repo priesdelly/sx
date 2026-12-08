@@ -1,5 +1,91 @@
 # Changelog
 
+## v0.6.0 - 2026-12-08
+
+### Features
+
+- Clear only the host first when Esc is pressed in a user@host search
+- List the prompt themes in A-Z order
+- Add the plugin protocol and the stdio transport
+- Add the plugin config and the approval hash
+- Add the sx plugin commands
+- Show hosts from plugins
+- Let plugins change the host list one after the other
+- Show read-only snippets from plugins
+- Show read-only profiles from plugins
+- Show read-only environments from plugins
+- Keep the tags and meta of the hosts from plugins
+- Search the tags and meta of a host
+- Show the tags and meta of the selected host
+- Add the connection hook messages to the plugin protocol
+- Decide a connection from the hooks of the plugins
+- Run the plugin hooks when sx connects
+- Add the Plugins tab
+- List the profiles and environments of a plugin on the Plugins tab
+- List the profiles and environments of plugins read-only on their pages
+- Add example plugins in bash, python and node
+- Add sx plugin init to write an example plugin
+- Make the example plugins a uv and a TypeScript project
+- Keep a plugin running between runs and check the name it approved
+- Add plugins at a WebSocket URL
+- Let a plugin choose MessagePack for its messages
+- Add WebSocket example plugins for Python and Node
+- Mark the hosts, snippets, profiles and envs that a plugin gave
+- Remove the sx plugin init command
+- Add a plugin in one step and sync it with one message
+- Add the sx-plugin-sdk package for Node plugins
+- Use the SDK in the Node examples and update the example READMEs
+- Publish the SDK to npm from an sdk-v tag
+- Add a small plugin library to the Python examples
+- Let a plugin set the profile and the environment of a host
+- Underline the tab under the mouse
+- Let a before_connect hook set the profile and the environment
+- Let a plugin force its own snippets for a host or a connection
+- Let named connection options choose a profile
+- Add catppuccin prompt themes
+
+### Fixes
+
+- Mark the whole search text in a host, not its first letters
+- Name the entry point in the Node examples
+- Do not bring back a host that a plugin removed
+- Write the arrows in the key hints as symbols
+- Do not run the release workflow on sdk tags
+- Remove the extra space before user@host in the cinnamon and larserikfinholt themes
+- Do not put a space before the env badge at the start of a line
+- Turn extdebug on only while the guard skips a command
+- Remove the extra space before user@host in the aliens theme
+- Use an at sign in the kali theme so the lines stay aligned
+- Show what Esc does in the Hosts footer while a search is typed
+- Put hosts that match the search text exactly before loose matches
+- Keep the tag and meta search in the ranked host search
+- Sort favorites then by name in the default host order
+- Hide the fields in the options form while a name is typed
+- Make the hints of the options form plain text
+- Keep the wheel from moving between the fields of the options form
+- Size the prompt list to its longest theme name
+- Select web1 in the screenshot tape
+- Let the changelog config match only v tags, not sdk-v tags
+
+### Refactoring
+
+- Keep the approved plugin content in one module
+- Move the plugin tests next to the modules they test
+- Make the plugin modules with tests directories
+- Move the protocol and transport tests into their modules
+- Group the example plugins by language and transport
+
+### Documentation
+
+- Check the plugin guide against the protocol and add advice for authors
+- Show the JSON of the plugin guide on many lines
+- Add a README to each example plugin
+- Explain the MessagePack choices before the code in the SDK README
+- Re-record the screenshots
+- Show the Plugins page screenshot in the README
+- Rewrite the Plugins page text in the README
+
+
 ## v0.5.0 - 2026-11-27
 
 ### Features
