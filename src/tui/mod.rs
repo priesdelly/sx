@@ -211,7 +211,8 @@ struct Hits {
     form_fields: Rect,
     plug_form_fields: Rect,
     form_options: Vec<(Rect, Option<String>)>,
-    form_keys: Vec<(Rect, KeyEvent)>,
+    /// The `‹` and `›` that step through the named options.
+    form_arrows: Vec<(Rect, KeyEvent)>,
     /// Widths of the host list's adaptive columns, as last drawn.
     cols: hosts::Cols,
     /// The open list of private keys under the identity field: row, key path.

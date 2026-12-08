@@ -691,25 +691,18 @@ impl App {
         let cell_w: Vec<usize> = (0..columns)
             .map(|c| sized.iter().filter_map(|r| r.get(c)).map(|(_, w)| w.chars().count()).max().unwrap_or(0) + key_w[c] + 1)
             .collect();
-        let mut key_hits = Vec::new();
         for row in keys {
-            let y = inner.y + lines.len() as u16;
-            let mut x = inner.x + 1;
             let mut spans = vec![Span::raw(" ")];
             for (c, (key, what)) in row.iter().enumerate() {
-                let w = (key.chars().count() + 1 + what.chars().count()) as u16;
-                key_hits.push((Rect::new(x, y, w, 1), hint_key(key)));
                 spans.push(Span::styled(format!("{key:<w$}", w = key_w[c]), accent.add_modifier(Modifier::BOLD)));
                 spans.push(Span::styled(format!(" {what:<w$}  ", w = cell_w[c] - key_w[c] - 1), dim));
-                x += cell_w[c] as u16 + 2;
             }
             lines.push(Line::from(spans));
         }
         self.hits.form_area = area;
         self.hits.form_fields = Rect::new(inner.x, inner.y + 1, inner.width, form.rows() as u16);
         self.hits.form_options = options_tabs;
-        key_hits.extend(arrows);
-        self.hits.form_keys = key_hits;
+        self.hits.form_arrows = arrows;
         f.render_widget(Paragraph::new(lines), inner);
         if let Some(at) = cursor.filter(|_| !form.confirming) {
             f.set_cursor_position(at);
@@ -805,20 +798,6 @@ fn names_window(widths: &[u16], at: usize, avail: u16) -> (usize, usize) {
     }
 }
 
-/// The key a clickable hint stands for.
-fn hint_key(label: &str) -> KeyEvent {
-    let plain = |c| KeyEvent::new(c, KeyModifiers::NONE);
-    let ctrl = |c| KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL);
-    match label {
-        "Tab" => plain(KeyCode::Tab),
-        "^←/→" => KeyEvent::new(KeyCode::Right, KeyModifiers::CONTROL),
-        "Enter" => plain(KeyCode::Enter),
-        "Esc" => plain(KeyCode::Esc),
-        "y" | "n" => plain(KeyCode::Char(label.chars().next().unwrap_or(' '))),
-        _ => ctrl(label.trim_start_matches('^').chars().next().unwrap_or(' ').to_ascii_lowercase()),
-    }
-}
-
 impl App {
     /// A click or the wheel on the connection options form. A click outside closes it.
     pub(super) fn on_mouse_host_form(&mut self, mut form: HostForm, (x, y): (u16, u16), wheel: Option<isize>, click: bool) {
@@ -842,7 +821,7 @@ impl App {
             if form.naming.is_none() {
                 form.focus = form.step_focus(d.signum());
             }
-        } else if let Some((_, key)) = self.hits.form_keys.iter().find(|(r, _)| inside(*r, x, y)) {
+        } else if let Some((_, key)) = self.hits.form_arrows.iter().find(|(r, _)| inside(*r, x, y)) {
             return self.on_key_host_form(*key, form);
         } else if !inside(self.hits.form_area, x, y) {
             if click && !form.confirming && !form.want_close() {

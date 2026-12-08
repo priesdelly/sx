@@ -1938,15 +1938,14 @@ fn esc_asks_before_throwing_away_unsaved_changes() {
 }
 
 #[test]
-fn a_click_outside_asks_too_and_a_click_on_the_hint_discards() {
+fn a_click_outside_asks_too_and_y_discards() {
     let (_t, mut app) = app();
     ctrl(&mut app, 'o');
     typed(&mut app, "root");
     render(&mut app);
     click(&mut app, 0, 0);
     assert!(render(&mut app).contains("discard the changes"), "asked instead of closing");
-    let (r, _) = app.hits.form_keys.iter().find(|(_, k)| k.code == KeyCode::Char('y')).copied().unwrap();
-    click(&mut app, r.x, r.y);
+    key(&mut app, KeyCode::Char('y'));
     assert!(!render(&mut app).contains("connection options"));
     assert!(app.cfg.hosts.get("alpha").is_none_or(|p| p.user.is_empty()));
 }
@@ -2255,9 +2254,6 @@ fn the_options_form_is_wide_enough_for_its_key_hints() {
     ] {
         assert!(screen.contains(hint), "{hint}: {screen}");
     }
-    let area = app.hits.form_area;
-    assert!(app.hits.form_keys.iter().all(|(r, _)| r.right() < area.right()), "a hint sticks out of the form");
-    assert!(app.hits.form_keys.len() >= 9);
 }
 
 #[test]
@@ -2302,15 +2298,14 @@ fn a_bad_port_in_any_set_stops_the_save() {
 }
 
 #[test]
-fn the_options_form_takes_clicks_on_fields_sets_and_key_hints() {
+fn the_options_form_takes_clicks_on_fields_and_sets_but_not_on_hints() {
     let (_t, mut app) = app();
     ctrl(&mut app, 'o');
     typed(&mut app, "me");
     render(&mut app);
 
-    // Add a set with the clickable hint, then name it.
-    let (r, _) = app.hits.form_keys.iter().find(|(_, k)| k.code == KeyCode::Char('n')).copied().unwrap();
-    click(&mut app, r.x, r.y);
+    // Add a set, then name it.
+    ctrl(&mut app, 'n');
     typed(&mut app, "root");
     key(&mut app, KeyCode::Enter);
     render(&mut app);
@@ -2328,10 +2323,13 @@ fn the_options_form_takes_clicks_on_fields_sets_and_key_hints() {
     click(&mut app, root_tab.x, root_tab.y);
     assert!(render(&mut app).contains("bastion"), "the edit stayed in the root set");
 
-    // The Enter hint connects once.
-    render(&mut app);
-    let (r, _) = app.hits.form_keys.iter().find(|(_, k)| k.code == KeyCode::Enter).copied().unwrap();
-    click(&mut app, r.x, r.y);
+    // A hint is text: a click on it does nothing.
+    let screen = render(&mut app);
+    let row = screen.lines().position(|l| l.contains("Enter connect once")).unwrap() as u16;
+    let col = screen.lines().nth(row as usize).unwrap().find("Enter connect once").unwrap() as u16;
+    click(&mut app, col, row);
+    assert_eq!(app.pending_connect, None);
+    key(&mut app, KeyCode::Enter);
     assert_eq!(app.pending_connect, Some(["-l", "me", "-J", "bastion", "alpha"].map(String::from).to_vec()));
 }
 
@@ -2438,7 +2436,7 @@ fn many_option_names_scroll_around_the_current_one() {
     assert!(screen.contains("deploy-01") && screen.contains('›') && !screen.contains('‹'), "{screen}");
 
     // The arrows are clickable and step one name.
-    let (r, k) = app.hits.form_keys.iter().find(|(_, k)| k.code == KeyCode::Right).copied().unwrap();
+    let (r, k) = app.hits.form_arrows.iter().find(|(_, k)| k.code == KeyCode::Right).copied().unwrap();
     assert_eq!(k.code, KeyCode::Right);
     let before = app.current_options_name();
     click(&mut app, r.x, r.y);
