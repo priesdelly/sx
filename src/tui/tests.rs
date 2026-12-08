@@ -2567,6 +2567,25 @@ fn the_pick_hint_lights_up_only_when_the_host_has_named_options() {
 }
 
 #[test]
+fn the_host_hints_are_dim_while_no_host_is_selected() {
+    let (_t, mut app) = app();
+    for k in ["^P", "^T", "^E", "^O", "^F"] {
+        assert!(bold_at(&mut app, k), "{k} is lit with a host selected");
+    }
+    typed(&mut app, "alph");
+    assert_eq!(app.selected_host(), None);
+    for k in ["^P", "^T", "^E", "^O", "^F"] {
+        assert!(!bold_at(&mut app, k), "{k} is dim without a selection");
+    }
+    assert!(bold_at(&mut app, "Enter"), "Enter still connects to the typed text");
+    key(&mut app, KeyCode::Down);
+    assert!(bold_at(&mut app, "^O"), "an arrow key selects a host and lights the keys");
+
+    let (_t2, mut empty) = app_with(vec![]);
+    assert!(!bold_at(&mut empty, "Enter"), "no host and no text: nothing to connect to");
+}
+
+#[test]
 fn ctrl_t_takes_the_suggestion_first_and_then_moves_through_the_environments() {
     let (_t, mut app) = app_with(vec![host("web-prod-1", "10.0.0.1"), host("alpha", "10.0.0.2")]);
     with_envs(&mut app);

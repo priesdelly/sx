@@ -138,11 +138,19 @@ impl App {
         if !matches!(self.mode, Mode::Input(..) | Mode::HostSnippets(_) | Mode::HostForm(_) | Mode::OptionsPicker(_) | Mode::PluginForm(_)) {
             hints.push(toggle);
         }
-        // The pick key does nothing for a host without named options, so it is not lit up.
-        let pick_off = matches!(self.mode, Mode::Normal) && self.tab == Tab::Hosts && !self.can_pick_options();
+        // A key that needs a host is not lit up while none is selected, and the pick key also
+        // needs a host with named options. Enter still connects to typed text.
+        let on_hosts = matches!(self.mode, Mode::Normal) && self.tab == Tab::Hosts;
+        let no_host = on_hosts && self.selected_host().is_none();
+        let off = |key: &str| match key {
+            "^P" | "^T" | "^E" | "^O" | "^F" => no_host,
+            "^L" => on_hosts && !self.can_pick_options(),
+            "Enter" => no_host && self.filter_text().trim().is_empty(),
+            _ => false,
+        };
         let mut spans = vec![Span::raw(" ")];
         for (key, desc) in hints {
-            let key_style = if pick_off && key == "^L" { desc_style } else { key_style };
+            let key_style = if off(key) { desc_style } else { key_style };
             spans.push(Span::styled(key, key_style));
             spans.push(Span::styled(format!(" {desc} "), desc_style));
         }
