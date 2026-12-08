@@ -309,6 +309,7 @@ impl App {
         } else {
             return;
         };
+        self.connect_profile = None;
         self.request_connect(args);
     }
 

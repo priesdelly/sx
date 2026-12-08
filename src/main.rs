@@ -105,8 +105,12 @@ fn run_sx() -> ExitCode {
         }
     };
     let host = host_arg(&args);
+    let mut chosen = None;
     match saved_options(&host, options.as_deref()) {
-        Ok(Some(o)) => args = with_options(args, &o),
+        Ok(Some(o)) => {
+            chosen = Some(o.profile.clone()).filter(|p| !p.trim().is_empty());
+            args = with_options(args, &o);
+        }
         Ok(None) => {}
         Err(msg) => {
             eprintln!("sx: {msg}");
@@ -117,7 +121,7 @@ fn run_sx() -> ExitCode {
     (args, enforced) = with_plugin_args(args);
     if dry_run {
         // The hooks of the plugins do not run: they may have effects, and a dry run changes nothing.
-        let ssh_args = prepare_args_with(args, &enforced);
+        let ssh_args = prepare_args_with(args, &enforced, chosen.as_deref());
         println!("ssh {}", ssh_args.iter().map(|a| format!("{a:?}")).collect::<Vec<_>>().join(" "));
         return ExitCode::SUCCESS;
     }
@@ -129,7 +133,7 @@ fn run_sx() -> ExitCode {
         mark_used(&dir, &host);
     }
     // `as u8` would wrap a Windows status such as 0x100 to 0 (success).
-    ExitCode::from(u8::try_from(run_and_record(args, &host, &enforced).code()).unwrap_or(1))
+    ExitCode::from(u8::try_from(run_and_record(args, &host, &enforced, chosen.as_deref()).code()).unwrap_or(1))
 }
 
 /// Removes `--options NAME` (or `--options=NAME`) from anywhere in `args`, up to a `--`, and returns
@@ -306,7 +310,7 @@ fn outcome_of(status: std::process::ExitStatus) -> SshOutcome {
 /// host list. `args` are the ssh arguments before sx adds its own, and `enforced` is what plugins
 /// set for hosts. The `before_connect` hooks run first, since they can set the profile, the
 /// environment and the snippets that go in the payload.
-pub fn run_and_record(args: Vec<String>, host: &str, enforced: &std::collections::BTreeMap<String, config::Enforced>) -> SshOutcome {
+pub fn run_and_record(args: Vec<String>, host: &str, enforced: &std::collections::BTreeMap<String, config::Enforced>, chosen: Option<&str>) -> SshOutcome {
     let hooked = connect_hooks(host);
     let mut enforced = enforced.clone();
     if let Some(h) = &hooked {
@@ -319,7 +323,7 @@ pub fn run_and_record(args: Vec<String>, host: &str, enforced: &std::collections
         }
         apply_hook(&mut enforced, &h.cfg, host, &h.before);
     }
-    let mut args = prepare_args_with(args, &enforced);
+    let mut args = prepare_args_with(args, &enforced, chosen);
     if let Some(h) = &hooked
         && let Some(at) = host_index(&args)
     {
@@ -490,13 +494,14 @@ fn init(rest: &[String]) -> ExitCode {
 /// Adds the sx options to `args` when this is a plain interactive login to a host whose profile is on.
 /// Problems (missing config, empty rc) fall back to plain ssh with a message on stderr.
 pub fn prepare_args(args: Vec<String>) -> Vec<String> {
-    prepare_args_with(args, &std::collections::BTreeMap::new())
+    prepare_args_with(args, &std::collections::BTreeMap::new(), None)
 }
 
-/// Like [`prepare_args`], with the profiles and environments that plugins set for hosts.
-pub fn prepare_args_with(args: Vec<String>, enforced: &std::collections::BTreeMap<String, config::Enforced>) -> Vec<String> {
+/// Like [`prepare_args`], with the profiles and environments that plugins set for hosts, and the
+/// profile that the chosen named options name (`chosen`).
+pub fn prepare_args_with(args: Vec<String>, enforced: &std::collections::BTreeMap<String, config::Enforced>, chosen: Option<&str>) -> Vec<String> {
     let Some(host) = injectable_host(&args) else { return args };
-    match load_payload(&host, enforced) {
+    match load_payload(&host, enforced, chosen) {
         Ok(Some(payload)) => build_argv(args, &payload),
         Ok(None) => args,
         Err(msg) => {
@@ -507,14 +512,14 @@ pub fn prepare_args_with(args: Vec<String>, enforced: &std::collections::BTreeMa
 }
 
 /// Encoded payload for `host`, or `None` when its profile is off or has nothing in it.
-fn load_payload(host: &str, enforced: &std::collections::BTreeMap<String, config::Enforced>) -> Result<Option<String>, String> {
+fn load_payload(host: &str, enforced: &std::collections::BTreeMap<String, config::Enforced>, chosen: Option<&str>) -> Result<Option<String>, String> {
     let dir = config::config_dir().ok_or("cannot find home directory")?;
     let (mut cfg, created) = config::ensure_initialized(&dir).map_err(|e| e.to_string())?;
     cfg.enforced.clone_from(enforced);
     if created {
         log::info(format!("created snippet presets in {}", dir.display()));
     }
-    let Some(profile) = profile_for_target(&cfg, host) else { return Ok(None) };
+    let Some(profile) = cfg.profile_for_with(&host_key(&cfg, host), chosen) else { return Ok(None) };
     let rc = config::build_rc_for_host(&dir, &cfg, profile, &host_key(&cfg, host), config::terminal_truecolor());
     if rc.trim().is_empty() {
         return Ok(None);

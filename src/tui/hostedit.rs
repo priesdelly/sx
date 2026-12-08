@@ -7,8 +7,11 @@ use super::*;
 use crate::config::ConnOptions;
 use std::collections::BTreeMap;
 
-const LABELS: [&str; 5] = ["User", "Port", "Identity file", "Jump host", "Extra ssh args"];
-const EXAMPLES: [&str; 5] = ["", "", "~/.ssh/id_ed25519", "bastion.example.com", ""];
+const LABELS: [&str; 6] = ["User", "Port", "Identity file", "Jump host", "Profile", "Extra ssh args"];
+const EXAMPLES: [&str; 6] = ["", "", "~/.ssh/id_ed25519", "bastion.example.com", "the profile of the host", ""];
+/// The row of the profile. Only named options can edit it: the profile of the host is the choice
+/// of the default options.
+const PROFILE: usize = 4;
 const PORT: usize = 1;
 const IDENTITY: usize = 2;
 const JUMP: usize = 3;
@@ -18,6 +21,7 @@ const KEY_ROWS: usize = 5;
 /// are sized for the longest of it, so the hints of the rows above do not move.
 const THIRD_ROW: [(&str, &str); 3] = [("^S", "save all"), ("^U", "clear field"), ("^K", "pick jump host")];
 const PICK_KEY: (&str, &str) = ("^K", "pick key file");
+const PICK_PROFILE: (&str, &str) = ("^K", "pick profile");
 const LABEL_W: usize = 16;
 const POPUP_W: u16 = 90;
 const DEFAULT: &str = "default";
@@ -33,9 +37,9 @@ pub(super) struct HostForm {
     /// The options being edited: `None` is the default one.
     current: Option<String>,
     /// The fields of the options being edited. They go back into `default` or `options` on a switch.
-    values: [Editor; 5],
+    values: [Editor; 6],
     /// What `~/.ssh/config` says, shown dim in an empty field.
-    hints: [String; 5],
+    hints: [String; 6],
     focus: usize,
     /// The name being typed for new options.
     naming: Option<Editor>,
@@ -49,6 +53,8 @@ pub(super) struct HostForm {
     keys: Vec<String>,
     /// The other hosts, to pick a jump host from.
     jumps: Vec<String>,
+    /// The profiles, and `off`, to pick the profile of named options from.
+    profiles: Vec<String>,
     /// The row chosen in the open pick list (Ctrl-K), counted in `key_matches`.
     key_pick: Option<usize>,
 }
@@ -114,13 +120,13 @@ fn text_box(text: &str) -> Editor {
     e
 }
 
-fn to_values(o: &ConnOptions) -> [Editor; 5] {
-    [&o.user, &o.port, &o.identity, &o.jump, &o.args].map(|s| text_box(s))
+fn to_values(o: &ConnOptions) -> [Editor; 6] {
+    [&o.user, &o.port, &o.identity, &o.jump, &o.profile, &o.args].map(|s| text_box(s))
 }
 
-fn from_values(v: &[Editor; 5]) -> ConnOptions {
-    let [user, port, identity, jump, args] = v.each_ref().map(|e| e.lines[0].trim().to_string());
-    ConnOptions { user, port, identity, jump, args }
+fn from_values(v: &[Editor; 6]) -> ConnOptions {
+    let [user, port, identity, jump, profile, args] = v.each_ref().map(|e| e.lines[0].trim().to_string());
+    ConnOptions { user, port, identity, jump, args, profile }
 }
 
 /// The columns for the text of a field in a popup over a body `body_width` wide.
@@ -134,6 +140,7 @@ impl HostForm {
         match self.focus {
             IDENTITY => &self.keys,
             JUMP => &self.jumps,
+            PROFILE => &self.profiles,
             _ => &[],
         }
     }
@@ -150,9 +157,9 @@ impl HostForm {
         self.key_pick = None;
     }
 
-    fn new(host: &str, prefs: Option<&config::HostPrefs>, entry: &HostEntry, keys: Vec<String>, jumps: Vec<String>) -> HostForm {
+    fn new(host: &str, prefs: Option<&config::HostPrefs>, entry: &HostEntry, keys: Vec<String>, jumps: Vec<String>, profiles: Vec<String>) -> HostForm {
         let p = prefs.cloned().unwrap_or_default();
-        let mut hints: [String; 5] = EXAMPLES.map(|e| e.to_string());
+        let mut hints: [String; 6] = EXAMPLES.map(|e| e.to_string());
         hints[0] = entry.user.clone().unwrap_or_default();
         hints[PORT] = entry.port.clone().unwrap_or_default();
         let default = p.default_options();
@@ -170,6 +177,7 @@ impl HostForm {
             renaming: false,
             keys,
             jumps,
+            profiles,
             key_pick: None,
         }
     }
@@ -286,6 +294,39 @@ impl HostForm {
         self.current.as_deref()
     }
 
+    /// Whether a row can take the focus: the default options have no profile row to edit, because
+    /// the profile of the host is that choice.
+    fn editable(&self, row: usize) -> bool {
+        row != PROFILE || self.current.is_some()
+    }
+
+    /// The rows that show: the default options leave the profile out.
+    fn rows(&self) -> usize {
+        LABELS.len() - usize::from(!self.editable(PROFILE))
+    }
+
+    /// Where a row is on screen, counted from the first row.
+    fn pos(&self, row: usize) -> usize {
+        row - usize::from(!self.editable(PROFILE) && row > PROFILE)
+    }
+
+    /// The row that is shown at a position on screen.
+    fn row_at(&self, pos: usize) -> usize {
+        pos + usize::from(!self.editable(PROFILE) && pos >= PROFILE)
+    }
+
+    /// The row `d` rows away (`1` or `-1`) that can take the focus, wrapping round.
+    fn step_focus(&self, d: isize) -> usize {
+        let n = LABELS.len() as isize;
+        let mut row = self.focus as isize;
+        loop {
+            row = (row + d).rem_euclid(n);
+            if self.editable(row as usize) {
+                return row as usize;
+            }
+        }
+    }
+
     pub(super) fn is_naming(&self) -> bool {
         self.naming.is_some()
     }
@@ -297,6 +338,9 @@ impl HostForm {
         }
         if o.user.chars().any(char::is_whitespace) {
             return Err(format!("{label}: user cannot contain spaces"));
+        }
+        if o.profile.chars().any(char::is_whitespace) {
+            return Err(format!("{label}: profile cannot contain spaces"));
         }
         Ok(())
     }
@@ -325,7 +369,8 @@ impl App {
             let entry = &self.hosts[i];
             let keys = self.ssh_dir.as_deref().map(scan_keys).unwrap_or_default();
             let jumps = jump_candidates(&self.hosts, &self.cfg, &entry.alias);
-            let form = HostForm::new(&entry.alias, self.cfg.hosts.get(&entry.alias), entry, keys, jumps);
+            let profiles = self.cfg.profile_choices().into_iter().map(|p| if p == config::PROFILE_OFF { "off".to_string() } else { p }).collect();
+            let form = HostForm::new(&entry.alias, self.cfg.hosts.get(&entry.alias), entry, keys, jumps, profiles);
             self.popup_offset = (0, 0);
             self.mode = Mode::HostForm(Box::new(form));
         }
@@ -374,6 +419,7 @@ impl App {
             None => p.default_options(),
             Some(name) => p.options.get(name).cloned().unwrap_or_default(),
         });
+        self.connect_profile = prefs.as_ref().map(|o| o.profile.clone()).filter(|p| !p.trim().is_empty());
         self.request_connect(self.connect_args(i, prefs.as_ref()));
     }
 
@@ -435,7 +481,6 @@ impl App {
             }
         }
         let (field, before) = (form.focus, form.values[form.focus].lines[0].clone());
-        let n = LABELS.len();
         match k.code {
             KeyCode::Esc if form.want_close() => return,
             KeyCode::Esc => {}
@@ -449,6 +494,7 @@ impl App {
                             self.save_cfg();
                         }
                         if let Some(i) = self.hosts.iter().position(|h| h.alias == form.host) {
+                            self.connect_profile = Some(o.profile.clone()).filter(|p| !p.trim().is_empty());
                             self.request_connect(self.connect_args(i, Some(&o)));
                         }
                         return;
@@ -462,11 +508,11 @@ impl App {
             },
             KeyCode::Char('n') if ctrl => form.naming = Some(text_box("")),
             KeyCode::Char('d') if ctrl => form.delete_options(),
-            KeyCode::Char('k') if ctrl && matches!(form.focus, IDENTITY | JUMP) => {
-                let (none, no_match) = if form.focus == IDENTITY {
-                    ("no private keys found in ~/.ssh", "no key in ~/.ssh matches what is typed")
-                } else {
-                    ("there are no other hosts to pick from", "no host matches what is typed")
+            KeyCode::Char('k') if ctrl && matches!(form.focus, IDENTITY | JUMP | PROFILE) => {
+                let (none, no_match) = match form.focus {
+                    IDENTITY => ("no private keys found in ~/.ssh", "no key in ~/.ssh matches what is typed"),
+                    JUMP => ("there are no other hosts to pick from", "no host matches what is typed"),
+                    _ => ("there are no profiles to pick from", "no profile matches what is typed"),
                 };
                 if form.choices().is_empty() {
                     self.fail(none.to_string());
@@ -485,8 +531,8 @@ impl App {
             },
             KeyCode::Left if ctrl => form.step_options(-1),
             KeyCode::Right if ctrl => form.step_options(1),
-            KeyCode::Tab | KeyCode::Down => form.focus = (form.focus + 1) % n,
-            KeyCode::BackTab | KeyCode::Up => form.focus = (form.focus + n - 1) % n,
+            KeyCode::Tab | KeyCode::Down => form.focus = form.step_focus(1),
+            KeyCode::BackTab | KeyCode::Up => form.focus = form.step_focus(-1),
             KeyCode::Char('u') if ctrl => form.values[form.focus] = text_box(""),
             KeyCode::Char(c) if form.focus == PORT && !ctrl && !c.is_ascii_digit() => {}
             _ => {
@@ -507,6 +553,9 @@ impl App {
         HostForm::validate(&form.default, DEFAULT)?;
         for (name, o) in &form.options {
             HostForm::validate(o, name)?;
+            if !o.profile.is_empty() && o.profile != "off" && self.cfg.profile(&o.profile).is_none() {
+                return Err(format!("{name}: no profile named {}", o.profile));
+            }
         }
         let prefs = self.cfg.hosts.entry(form.host.clone()).or_default();
         prefs.set_default_options(form.default.clone());
@@ -586,6 +635,9 @@ impl App {
 
         let mut lines = vec![Line::from(options_row)];
         for (i, label) in LABELS.iter().enumerate() {
+            if !form.editable(i) {
+                continue;
+            }
             let focused = i == form.focus && form.naming.is_none();
             let label_style = if focused { accent.add_modifier(Modifier::BOLD) } else { Style::new() };
             let mut spans = vec![Span::styled(format!(" {label:<LABEL_W$}"), label_style)];
@@ -596,10 +648,12 @@ impl App {
                 spans.extend(field_spans(value));
             }
             if focused && !form.confirming {
-                cursor = Some((inner.x + 1 + LABEL_W as u16 + (value.col - value.left) as u16, inner.y + 1 + i as u16));
+                cursor = Some((inner.x + 1 + LABEL_W as u16 + (value.col - value.left) as u16, inner.y + 1 + form.pos(i) as u16));
             }
             lines.push(Line::from(spans));
         }
+        // The default options show one row less. Blank rows keep the hints where they are.
+        lines.extend((form.rows()..LABELS.len()).map(|_| Line::raw("")));
         lines.push(Line::raw(""));
         let keys: [&[(&str, &str)]; 3] = if form.confirming {
             [&[("y", "discard the changes"), ("n", "keep editing"), ("^S", "save")], &[], &[]]
@@ -610,6 +664,7 @@ impl App {
             let third: &[(&str, &str)] = match form.focus {
                 IDENTITY => &[THIRD_ROW[0], THIRD_ROW[1], PICK_KEY],
                 JUMP => &THIRD_ROW,
+                PROFILE => &[THIRD_ROW[0], THIRD_ROW[1], PICK_PROFILE],
                 _ => &THIRD_ROW[..2],
             };
             [
@@ -646,7 +701,7 @@ impl App {
             lines.push(Line::from(spans));
         }
         self.hits.form_area = area;
-        self.hits.form_fields = Rect::new(inner.x, inner.y + 1, inner.width, LABELS.len() as u16);
+        self.hits.form_fields = Rect::new(inner.x, inner.y + 1, inner.width, form.rows() as u16);
         self.hits.form_options = options_tabs;
         key_hits.extend(arrows);
         self.hits.form_keys = key_hits;
@@ -660,7 +715,7 @@ impl App {
         if let Some(sel) = form.key_pick {
             let matches = form.key_matches();
             let x = inner.x + 1 + LABEL_W as u16;
-            let list = Rect::new(x, inner.y + 2 + form.focus as u16, inner.width.saturating_sub(x - inner.x + 1), matches.len().min(KEY_ROWS) as u16);
+            let list = Rect::new(x, inner.y + 2 + form.pos(form.focus) as u16, inner.width.saturating_sub(x - inner.x + 1), matches.len().min(KEY_ROWS) as u16);
             if !matches.is_empty() && list.width > 0 {
                 let sel = sel.min(matches.len() - 1);
                 let first = (sel + 1).saturating_sub(KEY_ROWS);
@@ -762,7 +817,6 @@ fn hint_key(label: &str) -> KeyEvent {
 impl App {
     /// A click or the wheel on the connection options form. A click outside closes it.
     pub(super) fn on_mouse_host_form(&mut self, mut form: HostForm, (x, y): (u16, u16), wheel: Option<isize>, click: bool) {
-        let n = LABELS.len() as isize;
         if let Some(sel) = form.key_pick {
             // The open key list: a click on a row takes it, the wheel moves along it.
             if click && let Some((_, key)) = self.hits.form_keylist.iter().find(|(r, _)| inside(*r, x, y)) {
@@ -781,7 +835,7 @@ impl App {
         }
         if let Some(d) = wheel {
             if form.naming.is_none() {
-                form.focus = (form.focus as isize + d).rem_euclid(n) as usize;
+                form.focus = form.step_focus(d.signum());
             }
         } else if let Some((_, key)) = self.hits.form_keys.iter().find(|(r, _)| inside(*r, x, y)) {
             return self.on_key_host_form(*key, form);
@@ -796,7 +850,7 @@ impl App {
             if let Some((_, name)) = self.hits.form_options.iter().find(|(r, _)| inside(*r, x, y)) {
                 form.switch_to(name.clone());
             } else if inside(self.hits.form_fields, x, y) {
-                form.focus = (y - self.hits.form_fields.y) as usize;
+                form.focus = form.row_at((y - self.hits.form_fields.y) as usize);
                 let text_x = self.hits.form_fields.x + 1 + LABEL_W as u16;
                 form.values[form.focus].click(x.saturating_sub(text_x) as usize, 0);
                 self.text_drag = Some(TextDrag::Form);

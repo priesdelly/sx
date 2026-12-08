@@ -726,6 +726,9 @@ fn an_environment_text_row_selects_and_typing_replaces() {
     assert_eq!(app.cfg.envs["qa"].label, "Q", "a selection makes room for the typed character");
 }
 
+/// The row of the profile in the options form.
+const PROFILE_ROW: usize = 4;
+
 fn form_text(app: &App, i: usize) -> String {
     match &app.mode {
         Mode::HostForm(form) => form.field(i).lines[0].clone(),
@@ -2114,6 +2117,62 @@ fn named_sets_are_added_edited_saved_and_connect_with_the_picker() {
     key(&mut app, KeyCode::Enter);
     assert_eq!(app.pending_connect, Some(["-l", "root", "-p", "2200", "alpha"].map(String::from).to_vec()));
     assert!(!render(&mut app).contains("connect to alpha with"), "the picker closed");
+}
+
+#[test]
+fn the_hints_of_the_options_form_keep_their_row_when_the_profile_row_comes_and_goes() {
+    let (_t, mut app) = app();
+    ctrl(&mut app, 'o');
+    let row_of = |screen: &str| screen.lines().position(|l| l.contains("Enter connect once")).unwrap();
+    let on_default = row_of(&render(&mut app));
+    new_options(&mut app, "root");
+    assert_eq!(row_of(&render(&mut app)), on_default);
+    key(&mut app, KeyCode::Left);
+    assert_eq!(row_of(&render(&mut app)), on_default);
+}
+
+#[test]
+fn named_options_can_pick_a_profile_and_the_picker_shows_it() {
+    let (_t, mut app) = app();
+    app.cfg.profiles.insert("minimal".into(), Default::default());
+    ctrl(&mut app, 'o');
+    for _ in 0..5 {
+        key(&mut app, KeyCode::Tab);
+    }
+    typed(&mut app, "x");
+    assert_eq!(form_text(&app, 0), "x", "the default options have no profile row: Tab comes back to the user");
+    assert!(!render(&mut app).contains("Profile  "), "the default options have no profile row");
+    ctrl(&mut app, 'u');
+    new_options(&mut app, "root");
+    for _ in 0..4 {
+        key(&mut app, KeyCode::Tab);
+    }
+    typed(&mut app, "nope");
+    ctrl(&mut app, 's');
+    assert!(app.shown_status().is_some_and(|(m, bad)| *bad && m.contains("no profile named nope")), "{:?}", app.shown_status());
+    assert!(app.cfg.hosts.get("alpha").is_none_or(|p| p.options.is_empty()), "nothing was saved");
+    ctrl(&mut app, 'u');
+    ctrl(&mut app, 'k');
+    let screen = render(&mut app);
+    assert!(screen.contains("minimal") && screen.contains("off"), "the list holds the profiles and off: {screen}");
+    typed(&mut app, "x"); // a letter of no profile closes the list
+    ctrl(&mut app, 'u');
+    typed(&mut app, "mini");
+    ctrl(&mut app, 'k');
+    key(&mut app, KeyCode::Enter); // takes the match from the open list
+    assert_eq!(form_text(&app, PROFILE_ROW), "minimal");
+    ctrl(&mut app, 's');
+    assert_eq!(app.cfg.hosts["alpha"].options["root"].profile, "minimal");
+    assert_eq!(Config::load(&app.dir).unwrap().hosts["alpha"].options["root"].profile, "minimal", "saved");
+    assert_eq!(app.cfg.hosts["alpha"].default_options().profile, "");
+    ctrl(&mut app, 'l');
+    assert!(render(&mut app).contains("profile minimal"), "the picker shows the profile");
+    key(&mut app, KeyCode::Down);
+    key(&mut app, KeyCode::Enter);
+    assert_eq!(app.connect_profile.as_deref(), Some("minimal"));
+    app.pending_connect = None;
+    key(&mut app, KeyCode::Enter);
+    assert_eq!(app.connect_profile, None, "a plain connect clears it");
 }
 
 #[test]

@@ -109,7 +109,7 @@ pub(super) fn connect(term: &mut DefaultTerminal, app: &mut App, args: Vec<Strin
     // instead, the line is deleted again below.
     log::info(format!("connecting to {host} ... (Ctrl-C to abort)"));
     let below = cursor_pos(); // the row under that line
-    let outcome = crate::run_and_record(args, &host, &app.cfg.enforced);
+    let outcome = crate::run_and_record(args, &host, &app.cfg.enforced, app.connect_profile.take().as_deref());
     app.history_cache = None; // read the new session
     if outcome == SshOutcome::Interrupted {
         // Lines ssh printed in between (a password prompt, the ^C echo) push the cursor down.

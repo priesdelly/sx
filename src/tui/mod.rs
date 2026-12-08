@@ -282,6 +282,8 @@ pub struct App {
     flash: Option<Instant>,
     /// ssh arguments to run once the event handler returns (needs the terminal).
     pending_connect: Option<Vec<String>>,
+    /// The profile that the named options of the next connection name, kept until it starts.
+    connect_profile: Option<String>,
     /// How far the options popup or the picker was dragged from the centre, and where a drag last was.
     popup_offset: (i32, i32),
     popup_drag: Option<(u16, u16)>,
@@ -361,6 +363,7 @@ impl App {
             last_click: None,
             flash: None,
             pending_connect: None,
+            connect_profile: None,
             popup_offset: (0, 0),
             popup_drag: None,
             text_drag: None,

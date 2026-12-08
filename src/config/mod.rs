@@ -109,12 +109,17 @@ pub struct ConnOptions {
     pub jump: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub args: String,
+    /// The profile that a connection with these named options uses instead of the one of the host:
+    /// a profile name, or `off`. Empty means the profile of the host. The default options of a host
+    /// never have one, because the profile of the host is that choice.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub profile: String,
 }
 
 impl ConnOptions {
     /// True when any option is set.
     pub fn is_set(&self) -> bool {
-        [&self.user, &self.port, &self.identity, &self.jump, &self.args].iter().any(|s| !s.trim().is_empty())
+        [&self.user, &self.port, &self.identity, &self.jump, &self.args, &self.profile].iter().any(|s| !s.trim().is_empty())
     }
 
     /// The ssh options that carry these settings. They go before the host, where they win over
@@ -134,7 +139,11 @@ impl ConnOptions {
 
     /// A short form for lists: the ssh arguments, or `no options`.
     pub fn summary(&self) -> String {
-        if self.is_set() { self.ssh_args().join(" ") } else { "no options".to_string() }
+        let mut parts = self.ssh_args();
+        if !self.profile.trim().is_empty() {
+            parts.push(format!("profile {}", self.profile.trim()));
+        }
+        if parts.is_empty() { "no options".to_string() } else { parts.join(" ") }
     }
 }
 
@@ -147,6 +156,7 @@ impl HostPrefs {
             identity: self.identity.clone(),
             jump: self.jump.clone(),
             args: self.args.clone(),
+            profile: String::new(),
         }
     }
 
@@ -384,6 +394,24 @@ impl Config {
 
     /// Effective profile for a host: `Some(name)`, or `None` when sx is switched off for it.
     pub fn profile_for(&self, host: &str) -> Option<&str> {
+        self.profile_for_with(host, None)
+    }
+
+    /// Like [`profile_for`](Self::profile_for), for a connection with named options that name a
+    /// profile (`chosen`, a profile name or `off`). A profile that a plugin set for the host wins over
+    /// it, and a name that is not a profile is left out.
+    pub fn profile_for_with<'a>(&'a self, host: &str, chosen: Option<&'a str>) -> Option<&'a str> {
+        if self.enforced.get(host).is_some_and(|e| e.profile.is_some()) {
+            return self.profile_for_host(host);
+        }
+        match chosen.map(str::trim).filter(|c| !c.is_empty()) {
+            Some(PROFILE_OFF | "off") => None,
+            Some(name) if self.profile(name).is_some() => Some(name),
+            _ => self.profile_for_host(host),
+        }
+    }
+
+    fn profile_for_host(&self, host: &str) -> Option<&str> {
         if let Some(name) = self.enforced.get(host).and_then(|e| e.profile.as_deref()) {
             return Some(name);
         }

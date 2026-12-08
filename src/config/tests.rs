@@ -194,6 +194,24 @@ fn a_snippet_that_a_plugin_forces_goes_last_and_the_user_cannot_take_it_off() {
 }
 
 #[test]
+fn named_options_can_choose_the_profile_of_a_connection() {
+    let (_tmp, mut cfg) = setup();
+    cfg.profiles.insert("lean".into(), Default::default());
+    cfg.hosts.entry("h".into()).or_default().profile = Some("default".into());
+    assert_eq!(cfg.profile_for_with("h", None), Some("default"));
+    assert_eq!(cfg.profile_for_with("h", Some("lean")), Some("lean"));
+    assert_eq!(cfg.profile_for_with("h", Some("off")), None, "off is a choice");
+    assert_eq!(cfg.profile_for_with("h", Some("nope")), Some("default"), "a name that is no profile is left out");
+    assert_eq!(cfg.profile_for_with("h", Some("")), Some("default"));
+    cfg.enforced.insert("h".into(), Enforced { profile: Some("lean".into()), ..Enforced::default() });
+    assert_eq!(cfg.profile_for_with("h", Some("off")), Some("lean"), "a plugin wins");
+    let o = ConnOptions { profile: "lean".into(), ..ConnOptions::default() };
+    assert!(o.is_set() && o.ssh_args().is_empty());
+    assert_eq!(o.summary(), "profile lean");
+    assert_eq!(ConnOptions { user: "root".into(), ..o }.summary(), "-l root profile lean");
+}
+
+#[test]
 fn deleting_a_snippet_forgets_it_everywhere() {
     let (_tmp, mut cfg) = setup();
     cfg.toggle_host_snippet("h", "20-aliases");

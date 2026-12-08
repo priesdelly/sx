@@ -151,6 +151,12 @@ You can also type a host that is not in the list, and connect to it directly.
 ![The connection options form, with the jump host picker open](demo/screens/options.png)
 
 In the connection options form, `Ctrl-Left` and `Ctrl-Right` switch between the named options of the host.
+Named options have a `Profile` field.
+When you connect with them, sx uses that profile instead of the profile of the host.
+It takes a profile name, or `off` to send nothing, and `Ctrl-K` picks one from a list.
+A profile that a plugin sets for the host still wins.
+The default options have no such field: the profile of the host is their profile.
+The `Ctrl-L` list shows the profile next to each named option.
 
 When the terminal is tall enough, a history pane shows under the list.
 It shows the last five sessions of the selected host: when, how long, how it ended.
