@@ -231,6 +231,8 @@ Only `alias` is required. The fields of a host are:
 | `hostname`, `user`, `port` | Passed to ssh. |
 | `tags` | Words about the host, such as a role or a region. The search box of the Hosts page matches them. |
 | `meta` | Facts about the host, as text: a map from a key to a value. The search box matches the values. |
+| `profile` | The profile of the host, for example `<plugin>/<name>` for a profile of the plugin. sx enforces it. See [Setting the profile and the environment](#setting-the-profile-and-the-environment). |
+| `env` | The environment of the host. sx enforces it in the same way. |
 | `source` | Where the host came from: `config`, `known_hosts`, `history` or the name of a plugin. sx sets it in what it sends. sx ignores it in what comes back. |
 
 ### The snippets
@@ -483,6 +485,25 @@ sx makes them short and plain.
 It removes control characters and spaces at the ends, drops an empty tag, an empty key and a tag that comes twice, and cuts what is too long.
 The limits are 20 tags of 32 characters, and 20 meta entries with a key of 32 characters and a value of 200 characters.
 sx drops what is more than a limit, and the host stays.
+
+### Setting the profile and the environment
+
+A host can carry a `profile` and an `env`.
+Each one must name a profile or an environment that exists: one of the user, or one that a plugin gave and the user approved.
+A plugin profile or environment is named `<plugin>/<name>`.
+sx ignores a name that it does not know, and the host keeps what it had.
+
+**Do not set them unless you must.**
+A value that a plugin sets is enforced.
+It wins over the profile and the environment that the user chose for the host, and over the name patterns of an environment.
+The Hosts page does not let the user change them for that host, and a `before_connect` hook gets the environment that the plugin set.
+The user cannot tell why the choice does not work, and cannot turn it off except by disabling the plugin.
+Leave both fields out, and the user keeps full control.
+Set them only when the plugin must guarantee them, for example when a host must always show the badge of its environment.
+
+A plugin that gets a host with a `profile` or an `env` and leaves them out of its answer keeps the values.
+Only a plugin that sets new values changes them.
+They never go to ssh.
 
 ### No saved list
 

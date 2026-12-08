@@ -39,6 +39,8 @@ pub fn valid(item: &HostItem) -> bool {
         && item.hostname.as_deref().is_none_or(|h| safe_word(h, ":%[]"))
         && item.user.as_deref().is_none_or(|u| safe_word(u, "+"))
         && item.port.is_none_or(|p| p > 0)
+        && item.profile.as_deref().is_none_or(|p| safe_word(p, "/"))
+        && item.env.as_deref().is_none_or(|e| safe_word(e, "/"))
 }
 
 /// The most tags of one host, and the longest tag, key and value. The Hosts page shows them, so they
@@ -84,6 +86,8 @@ pub fn to_item(e: &HostEntry) -> HostItem {
         port: e.port.as_deref().and_then(|p| p.parse().ok()),
         tags: e.info.tags.clone(),
         meta: e.info.meta.clone(),
+        profile: e.info.profile.clone(),
+        env: e.info.env.clone(),
         source: Some(e.source.label().to_string()),
     }
 }
@@ -195,6 +199,12 @@ pub fn interpret(current: &[HostEntry], items: &[HostItem], plugin: &str) -> Vec
             }
             if !item.meta.is_empty() {
                 e.info.meta.clone_from(&item.meta);
+            }
+            if item.profile.is_some() {
+                e.info.profile.clone_from(&item.profile);
+            }
+            if item.env.is_some() {
+                e.info.env.clone_from(&item.env);
             }
             e
         })

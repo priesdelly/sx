@@ -293,7 +293,10 @@ pub fn badge_sgr(color: &str, truecolor: bool) -> Option<String> {
 impl Config {
     /// The environment a host is tagged with, when it is still defined.
     pub fn env_of(&self, host: &str) -> Option<(&str, &Env)> {
-        let name = self.hosts.get(host)?.env.as_deref()?;
+        let name = match self.enforced.get(host).and_then(|e| e.env.as_deref()) {
+            Some(name) => name,
+            None => self.hosts.get(host)?.env.as_deref()?,
+        };
         self.envs.get_key_value(name).or_else(|| self.plugin_envs.get_key_value(name)).map(|(n, e)| (n.as_str(), e))
     }
 

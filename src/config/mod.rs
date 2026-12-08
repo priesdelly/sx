@@ -268,6 +268,18 @@ pub struct Config {
     /// read-only and are not saved here.
     #[serde(skip)]
     pub plugin_envs: BTreeMap<String, Env>,
+    /// The profile and the environment that plugins set for hosts, by alias. They win over what the user
+    /// chose for the host. They come with the host list, so they are not saved and `load` leaves them empty:
+    /// call [`Config::enforce`] with the list.
+    #[serde(skip)]
+    pub enforced: BTreeMap<String, Enforced>,
+}
+
+/// What a plugin set for one host.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Enforced {
+    pub profile: Option<String>,
+    pub env: Option<String>,
 }
 
 fn default_profile_name() -> String {
@@ -288,6 +300,7 @@ impl Default for Config {
             plugin_order: Vec::new(),
             plugin_profiles: BTreeMap::new(),
             plugin_envs: BTreeMap::new(),
+            enforced: BTreeMap::new(),
         }
     }
 }
@@ -352,8 +365,25 @@ impl Config {
         write_atomic(&dir.join("config.toml"), text.as_bytes())
     }
 
+    /// Takes the profile and the environment that plugins set in the host list. A name that is not a
+    /// profile or an environment is left out, so the choice of the user stays.
+    pub fn enforce(&mut self, hosts: &[crate::ssh_config::HostEntry]) {
+        let enforced: BTreeMap<String, Enforced> = hosts
+            .iter()
+            .filter_map(|h| {
+                let profile = h.info.profile.clone().filter(|p| self.profile(p).is_some());
+                let env = h.info.env.clone().filter(|e| self.env(e).is_some());
+                (profile.is_some() || env.is_some()).then(|| (h.alias.clone(), Enforced { profile, env }))
+            })
+            .collect();
+        self.enforced = enforced;
+    }
+
     /// Effective profile for a host: `Some(name)`, or `None` when sx is switched off for it.
     pub fn profile_for(&self, host: &str) -> Option<&str> {
+        if let Some(name) = self.enforced.get(host).and_then(|e| e.profile.as_deref()) {
+            return Some(name);
+        }
         let chosen = self.hosts.get(host).and_then(|h| h.profile.as_deref());
         match chosen {
             Some(PROFILE_OFF) => None,

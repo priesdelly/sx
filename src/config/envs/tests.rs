@@ -21,6 +21,31 @@ fn patterns_use_star_and_question_mark_and_ignore_case() {
 }
 
 #[test]
+fn a_profile_and_an_environment_that_a_plugin_sets_win_over_the_choice_of_the_user() {
+    use crate::ssh_config::{HostEntry, Source};
+    let mut cfg = templated();
+    cfg.profiles.insert("lean".into(), Default::default());
+    cfg.set_env("web", Some("dev"));
+    cfg.hosts.entry("web".into()).or_default().profile = Some("default".into());
+    let mut web = HostEntry::new("web", Source::Plugin("inv".into()));
+    web.info.profile = Some("lean".into());
+    web.info.env = Some("prod".into());
+    let mut odd = HostEntry::new("odd", Source::Plugin("inv".into()));
+    odd.info.profile = Some("nope".into());
+    odd.info.env = Some("nope".into());
+    cfg.enforce(&[web, odd]);
+    assert_eq!(cfg.profile_for("web"), Some("lean"));
+    assert_eq!(cfg.env_of("web").map(|(n, _)| n), Some("prod"));
+    // a name that is no profile or environment is left out, and the host is as it was
+    assert_eq!(cfg.profile_for("odd"), Some("default"));
+    assert!(cfg.env_of("odd").is_none());
+    // a new list takes the old values away
+    cfg.enforce(&[]);
+    assert_eq!(cfg.profile_for("web"), Some("default"));
+    assert_eq!(cfg.env_of("web").map(|(n, _)| n), Some("dev"));
+}
+
+#[test]
 fn the_template_patterns_suggest_an_environment_from_the_host_name() {
     let cfg = templated();
     assert_eq!(cfg.suggest_env("web-prod-1"), Some("prod"));

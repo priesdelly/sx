@@ -366,6 +366,7 @@ impl App {
             home: config::home_dir(),
             plugin_rx: None,
         };
+        app.cfg.enforce(&app.hosts);
         app.load_editor();
         app.load_env_buf();
         app
@@ -375,6 +376,7 @@ impl App {
     fn set_hosts(&mut self, hosts: Vec<HostEntry>) {
         let selected = self.selected_host().map(|i| self.hosts[i].alias.clone());
         self.hosts = hosts;
+        self.cfg.enforce(&self.hosts);
         let at = selected.and_then(|a| self.visible().iter().position(|&i| self.hosts[i].alias == a));
         self.host_state.select(Some(at.unwrap_or(0)));
     }

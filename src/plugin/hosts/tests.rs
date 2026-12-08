@@ -201,6 +201,26 @@ fn a_field_that_the_plugin_leaves_out_keeps_its_value() {
 }
 
 #[test]
+fn a_plugin_sets_the_profile_and_the_environment_of_a_host_and_the_next_plugin_sees_them() {
+    let set = HostItem { profile: Some("inv/lean".into()), env: Some("prod".into()), ..item("beta") };
+    let one = interpret(&base(), &[set], "x");
+    assert_eq!((one[0].info.profile.as_deref(), one[0].info.env.as_deref()), (Some("inv/lean"), Some("prod")));
+    let sent = to_item(&one[0]);
+    assert_eq!((sent.profile.as_deref(), sent.env.as_deref()), (Some("inv/lean"), Some("prod")));
+    // a plugin that leaves them out keeps them
+    let again = interpret(&one, &[item("beta")], "y");
+    assert_eq!(again[0].info.profile.as_deref(), Some("inv/lean"));
+    assert_eq!(again[0].info.env.as_deref(), Some("prod"));
+}
+
+#[test]
+fn a_profile_or_an_environment_that_looks_like_an_option_drops_the_item() {
+    assert!(valid(&HostItem { profile: Some("inv/lean".into()), env: Some("prod".into()), ..item("a") }));
+    assert!(!valid(&HostItem { profile: Some("-x".into()), ..item("a") }));
+    assert!(!valid(&HostItem { env: Some("a b".into()), ..item("a") }));
+}
+
+#[test]
 fn the_plugins_run_one_after_the_other_and_each_gets_what_the_one_before_made() {
     let first = script(|mut h| {
         h.push(item("from-first"));

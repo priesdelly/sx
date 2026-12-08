@@ -323,6 +323,9 @@ impl App {
     pub(super) fn cycle_profile_of_selected(&mut self, forward: bool) {
         if let Some(i) = self.selected_host() {
             let alias = self.hosts[i].alias.clone();
+            if self.cfg.enforced.get(&alias).is_some_and(|e| e.profile.is_some()) {
+                return self.fail(format!("the profile of {alias} is set by a plugin"));
+            }
             self.cfg.cycle_profile(&alias, forward);
             self.save_cfg();
         }
@@ -333,6 +336,9 @@ impl App {
     pub(super) fn tag_env_of_selected(&mut self) {
         if let Some(i) = self.selected_host() {
             let alias = self.hosts[i].alias.clone();
+            if self.cfg.enforced.get(&alias).is_some_and(|e| e.env.is_some()) {
+                return self.fail(format!("the environment of {alias} is set by a plugin"));
+            }
             match self.cfg.suggest_env(&alias).map(String::from).filter(|_| self.cfg.env_of(&alias).is_none()) {
                 Some(name) => self.cfg.set_env(&alias, Some(&name)),
                 None if self.cfg.env_choices().len() < 2 => return self.fail("no environments yet: create one in the Envs tab"),

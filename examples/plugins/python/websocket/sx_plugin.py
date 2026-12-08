@@ -27,6 +27,9 @@ class Host(_HostBase, total=False):
     port: int
     tags: list[str]
     meta: dict[str, str]
+    # Leave profile and env out unless you must set them: sx enforces them.
+    profile: str
+    env: str
     # Where the host came from. sx sets it in what it sends, and ignores it in what comes back.
     source: str
 

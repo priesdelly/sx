@@ -44,6 +44,7 @@ impl App {
         self.plug_cache = content::load(&self.dir);
         self.cfg.plugin_profiles = content::profiles(&self.dir);
         self.cfg.plugin_envs = content::envs(&self.dir);
+        self.cfg.enforce(&self.hosts);
         self.snippets = config::list_snippets(&self.dir);
         self.payload_cache = None;
     }

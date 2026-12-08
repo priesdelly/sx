@@ -33,6 +33,10 @@ pub struct HostInfo {
     pub tags: Vec<String>,
     /// Facts about the host, such as an instance id. The Hosts page shows them for the selected host.
     pub meta: std::collections::BTreeMap<String, String>,
+    /// The profile that the plugin sets for the host. It is enforced: the choice of the user does not count.
+    pub profile: Option<String>,
+    /// The environment that the plugin sets for the host. It is enforced like the profile.
+    pub env: Option<String>,
 }
 
 impl HostInfo {

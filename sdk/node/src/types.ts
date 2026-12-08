@@ -13,6 +13,13 @@ export interface Host {
   port?: number;
   tags?: string[];
   meta?: Record<string, string>;
+  /**
+   * The profile of the host. Leave it out unless you must set it: sx enforces it,
+   * and the choice of the user for the host does not count.
+   */
+  profile?: string;
+  /** The environment of the host. Leave it out unless you must set it: sx enforces it. */
+  env?: string;
   /** Where the host came from. sx sets it in what it sends, and ignores it in what comes back. */
   source?: string;
 }

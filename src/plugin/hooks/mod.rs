@@ -158,7 +158,8 @@ pub fn target_for(cfg: &Config, dir: &std::path::Path, home: Option<&std::path::
         hostname: known.as_ref().and_then(|h| h.hostname.clone()),
         user: typed_user.or_else(|| pick(prefs.map(|p| p.user.as_str()))).or_else(|| known.as_ref().and_then(|h| h.user.clone())),
         port: pick(prefs.map(|p| p.port.as_str())).or_else(|| known.as_ref().and_then(|h| h.port.clone())).and_then(|p| p.parse().ok()),
-        env: cfg.env_of(name).map(|(n, _)| n.to_string()),
+        // An environment that a plugin set wins over the tag of the user.
+        env: known.as_ref().and_then(|h| h.info.env.clone()).filter(|e| cfg.env(e).is_some()).or_else(|| cfg.env_of(name).map(|(n, _)| n.to_string())),
         source: known.map(|h| h.source.label().to_string()),
     }
 }

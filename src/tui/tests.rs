@@ -3196,6 +3196,25 @@ fn plugin_host(alias: &str) -> HostEntry {
 }
 
 #[test]
+fn the_profile_and_the_environment_of_a_plugin_host_cannot_be_changed_in_the_list() {
+    let mut web = plugin_host("web1");
+    web.info.profile = Some("minimal".into());
+    web.info.env = Some("prod".into());
+    let (_t, mut app) = app_with(vec![web]);
+    app.cfg.add_env("prod", crate::config::Env::new("red", &[])).unwrap();
+    app.cfg.add_env("dev", crate::config::Env::new("green", &[])).unwrap();
+    app.cfg.profiles.insert("minimal".into(), Default::default());
+    app.cfg.enforce(&app.hosts);
+    assert_eq!(app.cfg.profile_for("web1"), Some("minimal"));
+    ctrl(&mut app, 'p');
+    assert_eq!(app.cfg.profile_for("web1"), Some("minimal"));
+    assert!(app.shown_status().is_some_and(|(m, bad)| *bad && m.contains("set by a plugin")), "{:?}", app.shown_status());
+    ctrl(&mut app, 't');
+    assert_eq!(app.cfg.env_of("web1").map(|(n, _)| n), Some("prod"));
+    assert!(app.cfg.hosts.get("web1").is_none_or(|h| h.env.is_none()), "the tag of the user is not touched");
+}
+
+#[test]
 fn a_plugin_host_is_shown_with_the_plugin_as_its_source_and_connects_with_its_own_arguments() {
     let (_t, mut app) = app_with(vec![host("alpha", "10.0.0.1"), plugin_host("web1")]);
     let screen = render(&mut app);

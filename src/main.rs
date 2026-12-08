@@ -113,8 +113,9 @@ fn run_sx() -> ExitCode {
             return ExitCode::from(2);
         }
     }
-    args = with_plugin_args(args);
-    let ssh_args = prepare_args(args);
+    let enforced;
+    (args, enforced) = with_plugin_args(args);
+    let ssh_args = prepare_args_with(args, &enforced);
     if dry_run {
         println!("ssh {}", ssh_args.iter().map(|a| format!("{a:?}")).collect::<Vec<_>>().join(" "));
         return ExitCode::SUCCESS;
@@ -209,21 +210,23 @@ fn pick_options(cfg: &config::Config, host: &str, name: Option<&str>) -> Result<
 }
 
 /// For a host that a plugin gave: the ssh arguments that name the real host, since ssh does not know
-/// the alias. They go after what the user typed, so the user's own options win.
-fn with_plugin_args(mut args: Vec<String>) -> Vec<String> {
-    let Some(at) = host_index(&args) else { return args };
-    let Some(dir) = config::config_dir() else { return args };
-    let Ok(cfg) = config::Config::load(&dir) else { return args };
+/// the alias. They go after what the user typed, so the user's own options win. It also gives the
+/// profile and the environment that plugins set for the host, which win over the choice of the user.
+fn with_plugin_args(mut args: Vec<String>) -> (Vec<String>, std::collections::BTreeMap<String, config::Enforced>) {
+    let none = std::collections::BTreeMap::new();
+    let Some(at) = host_index(&args) else { return (args, none) };
+    let Some(dir) = config::config_dir() else { return (args, none) };
+    let Ok(mut cfg) = config::Config::load(&dir) else { return (args, none) };
     if !cfg.plugins.values().any(|p| p.enabled) {
-        return args;
+        return (args, none);
     }
     let host = args[at].as_str();
     let alias = host.rsplit_once('@').map_or(host, |(_, h)| h);
     let list = plugin::hosts::load_with_plugins(config::home_dir().as_deref(), &cfg, &dir);
-    if let Some(h) = list.into_iter().find(|h| h.alias == alias) {
-        args.splice(at..at, h.plugin_args);
-    }
-    args
+    let Some(h) = list.into_iter().find(|h| h.alias == alias) else { return (args, none) };
+    cfg.enforce(std::slice::from_ref(&h));
+    args.splice(at..at, h.plugin_args);
+    (args, cfg.enforced)
 }
 
 /// Where the host is in an ssh argument list: the first word that is not an option or its value, or
@@ -463,8 +466,13 @@ fn init(rest: &[String]) -> ExitCode {
 /// Adds the sx options to `args` when this is a plain interactive login to a host whose profile is on.
 /// Problems (missing config, empty rc) fall back to plain ssh with a message on stderr.
 pub fn prepare_args(args: Vec<String>) -> Vec<String> {
+    prepare_args_with(args, &std::collections::BTreeMap::new())
+}
+
+/// Like [`prepare_args`], with the profiles and environments that plugins set for hosts.
+pub fn prepare_args_with(args: Vec<String>, enforced: &std::collections::BTreeMap<String, config::Enforced>) -> Vec<String> {
     let Some(host) = injectable_host(&args) else { return args };
-    match load_payload(&host) {
+    match load_payload(&host, enforced) {
         Ok(Some(payload)) => build_argv(args, &payload),
         Ok(None) => args,
         Err(msg) => {
@@ -475,9 +483,10 @@ pub fn prepare_args(args: Vec<String>) -> Vec<String> {
 }
 
 /// Encoded payload for `host`, or `None` when its profile is off or has nothing in it.
-fn load_payload(host: &str) -> Result<Option<String>, String> {
+fn load_payload(host: &str, enforced: &std::collections::BTreeMap<String, config::Enforced>) -> Result<Option<String>, String> {
     let dir = config::config_dir().ok_or("cannot find home directory")?;
-    let (cfg, created) = config::ensure_initialized(&dir).map_err(|e| e.to_string())?;
+    let (mut cfg, created) = config::ensure_initialized(&dir).map_err(|e| e.to_string())?;
+    cfg.enforced.clone_from(enforced);
     if created {
         log::info(format!("created snippet presets in {}", dir.display()));
     }

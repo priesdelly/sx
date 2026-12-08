@@ -243,6 +243,12 @@ pub struct HostItem {
     pub tags: Vec<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub meta: BTreeMap<String, String>,
+    /// The profile of the host. It is enforced: the choice of the user for the host does not count.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<String>,
+    /// The environment of the host. It is enforced like the profile.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub env: Option<String>,
     /// Where the host came from: `config`, `known_hosts`, `history` or the name of a plugin. sx sets it in what
     /// it sends. sx ignores it in what comes back.
     #[serde(default, skip_serializing_if = "Option::is_none")]
