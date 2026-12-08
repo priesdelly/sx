@@ -34,8 +34,12 @@ Enter
 Type "sx"
 Enter
 Sleep 2.5s
-# Tag the selected host (the one used last) with the only environment.
+# Tag web1, the host used last, with the only environment. The search finds it, then is cleared.
+Type "web1"
+Sleep 500ms
 Ctrl+T
+Sleep 500ms
+Backspace 4
 Sleep 500ms
 Show
 
