@@ -60,6 +60,7 @@ const plugin = definePlugin({
           alias: "cloud1",
           hostname: "10.1.2.3",
           tags: ["cloud"],
+          keepalive: 30,
         },
       ],
       snippets: [

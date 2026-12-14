@@ -109,7 +109,7 @@ pub(super) fn connect(term: &mut DefaultTerminal, app: &mut App, args: Vec<Strin
     // instead, the line is deleted again below.
     log::info(format!("connecting to {host} ... (Ctrl-C to abort)"));
     let below = cursor_pos(); // the row under that line
-    let outcome = crate::run_and_record(args, &host, &app.cfg.enforced, app.connect_profile.take().as_deref());
+    let (outcome, asked) = crate::run_reconnecting(args, &host, &app.cfg.enforced, app.connect_profile.take().as_deref());
     app.history_cache = None; // read the new session
     if outcome == SshOutcome::Interrupted {
         // Lines ssh printed in between (a password prompt, the ^C echo) push the cursor down.
@@ -119,7 +119,8 @@ pub(super) fn connect(term: &mut DefaultTerminal, app: &mut App, args: Vec<Strin
         };
         log::erase_above(up, col);
     }
-    if outcome == SshOutcome::Exited(255) {
+    // A session that broke has asked about connecting again, and the answer was no.
+    if outcome == SshOutcome::Exited(255) && !asked {
         log::error("ssh failed (exit 255). Press Enter to return.");
         let _ = io::stdin().read_line(&mut String::new());
     }

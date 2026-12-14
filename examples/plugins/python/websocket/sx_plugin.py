@@ -32,6 +32,9 @@ class Host(_HostBase, total=False):
     env: str
     # Snippets of this plugin (<plugin>/<name>) that the host must get. The user cannot take them off.
     snippets: list[str]
+    # Seconds between keep-alive messages, passed to ssh as ServerAliveInterval. 0 turns it off.
+    # The keep-alive that the user saved for the host wins.
+    keepalive: int
     # Where the host came from. sx sets it in what it sends, and ignores it in what comes back.
     source: str
 

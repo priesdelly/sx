@@ -1,5 +1,40 @@
 # Changelog
 
+## v0.7.0 - 2026-12-12
+
+### Features
+
+- Dim the host keys that need a selection
+- Add a keep-alive option per host and a global default
+- Let a plugin set the keep-alive of a host
+- Add a Settings page for the global options
+- Delete a host from the history with Ctrl-D
+- Show the Settings tab as a gear
+- Ask to reconnect when a session breaks
+- Draw the Settings page like the Envs form
+- Run a command on many hosts with sx --on
+- Add keepalive to the plugin SDK and the Python example
+
+### Fixes
+
+- Do not select a host that only partly matches the search
+- Read the Windows ssh exit -1 as 255
+- Keep the saved options before a remote command
+- Stop a broadcast on a broken config and on a closed pipe
+- Check each command of a broadcast against the guard
+
+### Refactoring
+
+- Write the history atomically and tidy the broadcast and Settings code
+
+### Documentation
+
+- Re-record the demo gif for 0.6.0
+- Describe the Settings keys and the reconnect code
+- Record the screenshots and the gif for 0.7.0
+- State the config and atomic write rules
+
+
 ## v0.6.0 - 2026-12-08
 
 ### Features

@@ -7,14 +7,15 @@ use super::*;
 use crate::config::ConnOptions;
 use std::collections::BTreeMap;
 
-const LABELS: [&str; 6] = ["User", "Port", "Identity file", "Jump host", "Profile", "Extra ssh args"];
-const EXAMPLES: [&str; 6] = ["", "", "~/.ssh/id_ed25519", "bastion.example.com", "the profile of the host", ""];
+const LABELS: [&str; 7] = ["User", "Port", "Identity file", "Jump host", "Profile", "Keep-alive", "Extra ssh args"];
+const EXAMPLES: [&str; 7] = ["", "", "~/.ssh/id_ed25519", "bastion.example.com", "the profile of the host", "seconds, 0 is off", ""];
 /// The row of the profile. Only named options can edit it: the profile of the host is the choice
 /// of the default options.
 const PROFILE: usize = 4;
 const PORT: usize = 1;
 const IDENTITY: usize = 2;
 const JUMP: usize = 3;
+const KEEPALIVE: usize = 5;
 /// Rows of the pick list (keys or hosts) shown at once.
 const KEY_ROWS: usize = 5;
 /// The third hint row. Its last hint shows only on the identity and jump host fields, but the columns
@@ -37,9 +38,9 @@ pub(super) struct HostForm {
     /// The options being edited: `None` is the default one.
     current: Option<String>,
     /// The fields of the options being edited. They go back into `default` or `options` on a switch.
-    values: [Editor; 6],
+    values: [Editor; 7],
     /// What `~/.ssh/config` says, shown dim in an empty field.
-    hints: [String; 6],
+    hints: [String; 7],
     focus: usize,
     /// The name being typed for new options.
     naming: Option<Editor>,
@@ -120,13 +121,13 @@ fn text_box(text: &str) -> Editor {
     e
 }
 
-fn to_values(o: &ConnOptions) -> [Editor; 6] {
-    [&o.user, &o.port, &o.identity, &o.jump, &o.profile, &o.args].map(|s| text_box(s))
+fn to_values(o: &ConnOptions) -> [Editor; 7] {
+    [&o.user, &o.port, &o.identity, &o.jump, &o.profile, &o.keepalive, &o.args].map(|s| text_box(s))
 }
 
-fn from_values(v: &[Editor; 6]) -> ConnOptions {
-    let [user, port, identity, jump, profile, args] = v.each_ref().map(|e| e.lines[0].trim().to_string());
-    ConnOptions { user, port, identity, jump, args, profile }
+fn from_values(v: &[Editor; 7]) -> ConnOptions {
+    let [user, port, identity, jump, profile, keepalive, args] = v.each_ref().map(|e| e.lines[0].trim().to_string());
+    ConnOptions { user, port, identity, jump, keepalive, args, profile }
 }
 
 /// The columns for the text of a field in a popup over a body `body_width` wide.
@@ -159,7 +160,7 @@ impl HostForm {
 
     fn new(host: &str, prefs: Option<&config::HostPrefs>, entry: &HostEntry, keys: Vec<String>, jumps: Vec<String>, profiles: Vec<String>) -> HostForm {
         let p = prefs.cloned().unwrap_or_default();
-        let mut hints: [String; 6] = EXAMPLES.map(|e| e.to_string());
+        let mut hints: [String; 7] = EXAMPLES.map(|e| e.to_string());
         hints[0] = entry.user.clone().unwrap_or_default();
         hints[PORT] = entry.port.clone().unwrap_or_default();
         let default = p.default_options();
@@ -534,7 +535,7 @@ impl App {
             KeyCode::Tab | KeyCode::Down => form.focus = form.step_focus(1),
             KeyCode::BackTab | KeyCode::Up => form.focus = form.step_focus(-1),
             KeyCode::Char('u') if ctrl => form.values[form.focus] = text_box(""),
-            KeyCode::Char(c) if form.focus == PORT && !ctrl && !c.is_ascii_digit() => {}
+            KeyCode::Char(c) if matches!(form.focus, PORT | KEEPALIVE) && !ctrl && !c.is_ascii_digit() => {}
             _ => {
                 edit_key(&mut form.values[form.focus], k);
             }

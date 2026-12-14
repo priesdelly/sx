@@ -229,6 +229,7 @@ Only `alias` is required. The fields of a host are:
 |---|---|
 | `alias` | The name that ssh gets. sx uses it to tell the hosts apart. |
 | `hostname`, `user`, `port` | Passed to ssh. |
+| `keepalive` | Seconds between keep-alive messages. sx passes it to ssh as `ServerAliveInterval`. `0` turns keep-alive off for the host. |
 | `tags` | Words about the host, such as a role or a region. The search box of the Hosts page matches them. |
 | `meta` | Facts about the host, as text: a map from a key to a value. The search box matches the values. |
 | `profile` | The profile of the host, for example `<plugin>/<name>` for a profile of the plugin. sx enforces it. See [Setting the profile and the environment](#setting-the-profile-and-the-environment). |
@@ -467,16 +468,19 @@ The hosts that this plugin would have added or removed are not in the list for t
 
 ### Connecting
 
-sx connects to a host that a plugin added as `ssh -o HostName=<hostname> -l <user> -p <port> <alias>`.
+sx connects to a host that a plugin added as `ssh -o HostName=<hostname> -l <user> -p <port> -o ServerAliveInterval=<keepalive> <alias>`.
 It leaves out the options that the plugin did not set.
 For a host from `~/.ssh/config` that a plugin changed, sx gives ssh only the fields that changed.
 The arguments that the user typed come first, so they win.
+The keep-alive that the user saved for the host also wins over the `keepalive` of the plugin.
+The `keepalive` of a plugin wins over the `keep_alive` default in `config.toml`.
 
 sx leaves out an item when:
 
 - the `alias` is empty, is longer than 255 characters, starts with `-`, or has a character other than letters, digits and `. _ - @ : % +`,
 - the `hostname` or the `user` is not a safe word in the same way (a `hostname` may also have `[` and `]`),
-- the `port` is `0`.
+- the `port` is `0`,
+- the `keepalive` is more than 86400.
 
 `tags` and `meta` follow the same rule as the other fields.
 A list of tags that is not empty replaces the tags of the host, and a map that is not empty replaces its meta.

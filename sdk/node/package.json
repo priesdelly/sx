@@ -1,6 +1,6 @@
 {
   "name": "sx-plugin-sdk",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "Write a plugin for sx: the message types and the code that runs a plugin over stdio or a WebSocket",
   "license": "MIT",
   "repository": {

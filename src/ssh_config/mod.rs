@@ -39,6 +39,8 @@ pub struct HostInfo {
     pub env: Option<String>,
     /// The snippets that the plugin forces for the host. They are enforced like the profile.
     pub snippets: Vec<String>,
+    /// The keep-alive interval in seconds that the plugin sets for the host. It goes to ssh, after the options of the user.
+    pub keepalive: Option<u32>,
 }
 
 impl HostInfo {

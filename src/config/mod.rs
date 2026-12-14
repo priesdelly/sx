@@ -90,6 +90,8 @@ pub struct HostPrefs {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub jump: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub keepalive: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub args: String,
     /// Named options of connection options, picked when connecting (for example `root`).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -107,6 +109,10 @@ pub struct ConnOptions {
     pub identity: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub jump: String,
+    /// Seconds between the messages that keep an idle session open (ssh `ServerAliveInterval`).
+    /// `0` turns it off for this host. Empty means the default of `keep_alive`, else ssh's own.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub keepalive: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub args: String,
     /// The profile that a connection with these named options uses instead of the one of the host:
@@ -119,7 +125,7 @@ pub struct ConnOptions {
 impl ConnOptions {
     /// True when any option is set.
     pub fn is_set(&self) -> bool {
-        [&self.user, &self.port, &self.identity, &self.jump, &self.args, &self.profile].iter().any(|s| !s.trim().is_empty())
+        [&self.user, &self.port, &self.identity, &self.jump, &self.keepalive, &self.args, &self.profile].iter().any(|s| !s.trim().is_empty())
     }
 
     /// The ssh options that carry these settings. They go before the host, where they win over
@@ -132,6 +138,10 @@ impl ConnOptions {
                 out.push(flag.to_string());
                 out.push(value.to_string());
             }
+        }
+        let keepalive = self.keepalive.trim();
+        if !keepalive.is_empty() {
+            out.extend(["-o".to_string(), format!("ServerAliveInterval={keepalive}")]);
         }
         out.extend(split_args(&self.args));
         out
@@ -155,13 +165,14 @@ impl HostPrefs {
             port: self.port.clone(),
             identity: self.identity.clone(),
             jump: self.jump.clone(),
+            keepalive: self.keepalive.clone(),
             args: self.args.clone(),
             profile: String::new(),
         }
     }
 
     pub fn set_default_options(&mut self, o: ConnOptions) {
-        (self.user, self.port, self.identity, self.jump, self.args) = (o.user, o.port, o.identity, o.jump, o.args);
+        (self.user, self.port, self.identity, self.jump, self.keepalive, self.args) = (o.user, o.port, o.identity, o.jump, o.keepalive, o.args);
     }
 
     /// True when the default options or any named set has an option.
@@ -206,6 +217,21 @@ pub fn split_args(s: &str) -> Vec<String> {
         out.push(cur);
     }
     out
+}
+
+/// Seconds a session must last before a broken connection is told apart from a failed one.
+pub const DEFAULT_RECONNECT_AFTER: u32 = 30;
+
+fn default_reconnect_after() -> u32 {
+    DEFAULT_RECONNECT_AFTER
+}
+
+fn is_default_reconnect_after(n: &u32) -> bool {
+    *n == DEFAULT_RECONNECT_AFTER
+}
+
+fn is_zero(n: &u32) -> bool {
+    *n == 0
 }
 
 fn is_false(b: &bool) -> bool {
@@ -254,6 +280,14 @@ pub struct Config {
     /// Reverses the mouse wheel in the TUI, for a trackpad whose terminal reports the opposite way.
     #[serde(default, skip_serializing_if = "is_false")]
     pub invert_scroll: bool,
+    /// Seconds between the messages that keep an idle session open, for every host that does not set
+    /// its own (ssh `ServerAliveInterval`). `0` is off. A value in `~/.ssh/config` wins.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub keep_alive: u32,
+    /// A session that ends with the ssh exit code 255 after this many seconds was cut, and sx asks to
+    /// connect again. `0` never asks. A shorter session means that ssh could not connect.
+    #[serde(default = "default_reconnect_after", skip_serializing_if = "is_default_reconnect_after")]
+    pub reconnect_after: u32,
     #[serde(default = "default_profile_name")]
     pub default_profile: String,
     #[serde(default)]
@@ -304,6 +338,8 @@ impl Default for Config {
             sort: SortKey::default(),
             sort_reverse: false,
             invert_scroll: false,
+            keep_alive: 0,
+            reconnect_after: DEFAULT_RECONNECT_AFTER,
             default_profile: default_profile_name(),
             profiles: BTreeMap::new(),
             envs: BTreeMap::new(),

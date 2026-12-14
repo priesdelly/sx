@@ -29,8 +29,9 @@ fn the_first_word_is_a_host_a_subcommand_or_a_flag() {
     assert_eq!(complete("we"), ["web", "web2"]);
     assert_eq!(complete("i"), ["init"]);
     assert_eq!(complete("pl"), ["plugin"]);
-    assert_eq!(complete("--o"), ["--options"]);
-    assert_eq!(complete("--"), ["--dry-run", "--help", "--options", "--version"]);
+    assert_eq!(complete("--o"), ["--on", "--options"]);
+    assert_eq!(complete("--op"), ["--options"]);
+    assert_eq!(complete("--"), ["--dry-run", "--help", "--on", "--options", "--version"]);
 }
 
 #[test]

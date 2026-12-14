@@ -10,9 +10,10 @@ Nothing is written on the server. The README explains the mechanism, the config 
 - `src/config`: `config.toml`, snippets, profiles, per-host `HostPrefs` and named `ConnOptions`. `envs/` holds the environments, their badge and guard.
   `snippets.rs` also holds the bash that runs on the server: the title and badge, `sx-info`, `sx-sudo`, `sx-tmux` and `sx-zsh`.
 - `src/ssh_config`: hosts from `~/.ssh/config` and `known_hosts`. It never writes there.
-- `src/tui`: ratatui screens. `hostedit.rs` is the options form, `hosts.rs` the host list, `envs.rs` the Envs page, `tests.rs` the UI tests.
+- `src/tui`: ratatui screens. `hostedit.rs` is the options form, `hosts.rs` the host list, `envs.rs` the Envs page, `settings.rs` the Settings page (the options in `config.toml` that are for all hosts), `tests.rs` the UI tests.
 - `src/completions`: `sx completions` scripts for five shells and `--install`. `sx __complete` is hidden and used by the scripts.
 - `src/editor`: `Editor`, the text box state: cursor, selection, undo and redo. Every text box in the TUI uses it.
+- `src/broadcast`: `sx --on`, one command on many hosts. It goes through `run_and_record_with` like a single connection, so hooks and history work.
 - `src/history`, `src/log`, `src/prompt`, `src/highlight`: smaller pieces.
 - `src/main/testutil.rs`: helpers for tests that start bash, see Conventions.
 
@@ -36,6 +37,11 @@ Use `cargo check`, clippy and test, or build with `--target-dir` somewhere else.
 
 - ssh keeps the first value of an option. Options sx adds for a host go after what the user typed, so the user's win.
 - Saved connection options live in sx's `config.toml`, never in `~/.ssh/config`.
+- A `config.toml` that cannot be parsed must not pass for an empty one where it decides a safety question
+  (the environments that ask first, as in `src/broadcast`). Stop with an error.
+- Write files that hold state (`config.toml`, `history.tsv`) through `config::write_atomic`, not `fs::write`.
+- `run_reconnecting` in `src/main.rs` runs every session, from the CLI and from the TUI. It asks to connect again after an exit 255
+  that came after `reconnect_after` seconds. Read an ssh exit code through `ssh_code`: Windows gives -1 where Unix gives 255.
 - Every text box uses `Editor`, so all of them edit the same way. Do not edit a `String` with push and pop.
   `common_key` and `edit_key` in `src/tui/mod.rs` handle the shared keys (move, `Shift` select, `Ctrl-A`, `Ctrl-Z`, `Ctrl-Y`, `Delete`),
   and `TextDrag` routes a mouse drag to the box that was clicked.

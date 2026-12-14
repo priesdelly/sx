@@ -414,6 +414,37 @@ impl App {
         }
     }
 
+    /// The alias of the selected host when only the history knows it: it is in none of the ssh files and
+    /// no plugin gave it. It is the one kind of host that sx can delete.
+    pub(super) fn history_host(&self) -> Option<String> {
+        let h = &self.hosts[self.selected_host()?];
+        (h.source == Source::History).then(|| h.alias.clone())
+    }
+
+    /// `Ctrl-D`: asks before it deletes the selected host from the history.
+    fn ask_delete_host(&mut self) {
+        match (self.selected_host(), self.history_host()) {
+            (_, Some(alias)) => self.mode = Mode::Confirm(Pending::Host(alias)),
+            (Some(_), None) => self.say("only a host from the history can be deleted: the others come from the ssh files or a plugin"),
+            (None, None) => {}
+        }
+    }
+
+    /// Forgets a host: its saved options and favorite, and its sessions in the history.
+    pub(super) fn delete_host(&mut self, alias: &str) {
+        if self.hosts.iter().any(|h| h.alias == alias && h.source != Source::History) {
+            return;
+        }
+        self.cfg.hosts.remove(alias);
+        self.save_cfg();
+        if let Err(e) = crate::history::forget_host(&self.dir, alias) {
+            self.fail(format!("cannot change the history: {e}"));
+        }
+        let hosts: Vec<HostEntry> = self.hosts.iter().filter(|h| h.alias != alias).cloned().collect();
+        self.set_hosts(hosts);
+        self.say(format!("deleted {alias}"));
+    }
+
     /// The text in the search box.
     pub(super) fn filter_text(&self) -> &str {
         &self.filter.lines[0]
@@ -476,6 +507,7 @@ impl App {
             KeyCode::Char('t') if ctrl => self.tag_env_of_selected(),
             KeyCode::Char('o') if ctrl => self.open_host_options(),
             KeyCode::Char('l') if ctrl => self.open_options_picker(),
+            KeyCode::Char('d') if ctrl => self.ask_delete_host(),
             KeyCode::Char('s') if ctrl => self.cycle_sort(),
             KeyCode::Char('r') if ctrl => self.reverse_sort(),
             KeyCode::Left => self.filter.left(),

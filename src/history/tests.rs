@@ -53,3 +53,17 @@ fn outcomes_and_durations_read_well() {
     assert_eq!(format_secs(183), "3m 03s");
     assert_eq!(format_secs(7500), "2h 05m");
 }
+
+#[test]
+fn forgetting_a_host_removes_only_its_sessions() {
+    let tmp = tempfile::tempdir().unwrap();
+    assert_eq!(forget_host(tmp.path(), "typo").unwrap(), 0, "no file is nothing to remove");
+    append(tmp.path(), &entry(1, "typo", "failed")).unwrap();
+    append(tmp.path(), &entry(2, "web", "ok")).unwrap();
+    append(tmp.path(), &entry(3, "typo", "failed")).unwrap();
+    assert_eq!(forget_host(tmp.path(), "typo").unwrap(), 2);
+    assert_eq!(count_for_host(tmp.path(), "typo"), 0);
+    assert_eq!(for_host(tmp.path(), "web", 5), [entry(2, "web", "ok")]);
+    assert_eq!(forget_host(tmp.path(), "web").unwrap(), 1);
+    assert_eq!(fs::read_to_string(tmp.path().join(FILE)).unwrap(), "", "the last one leaves an empty file");
+}

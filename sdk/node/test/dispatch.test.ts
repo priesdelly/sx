@@ -77,6 +77,17 @@ test("sync gets the hosts and the flag, and answers with the result", async () =
   assert.deepEqual(reply, { type: "sync", hosts: [{ alias: "web1" }, { alias: "new" }], stop: true });
 });
 
+test("a host keeps its keepalive in the answer of sync", async () => {
+  const plugin = definePlugin({
+    name: "a.b",
+    version: "1",
+    provides: ["hosts"],
+    sync: ({ hosts }) => ({ hosts: [...hosts, { alias: "cloud1", keepalive: 30 }] }),
+  });
+  const reply = await dispatch(plugin, { v: 1, id: 2, type: "sync", fresh: false, hosts: [] });
+  assert.deepEqual(reply, { type: "sync", hosts: [{ alias: "cloud1", keepalive: 30 }] });
+});
+
 test("a sync that returns nothing leaves everything as it was", async () => {
   const plugin = definePlugin({ name: "a.b", version: "1", provides: ["hosts"], sync: () => {} });
   assert.deepEqual(await dispatch(plugin, { v: 1, id: 2, type: "sync", fresh: false, hosts: [] }), { type: "sync" });

@@ -53,7 +53,7 @@ fn trim(dir: &Path) -> io::Result<()> {
     let text = fs::read_to_string(path(dir))?;
     let lines: Vec<&str> = text.lines().collect();
     let keep = &lines[lines.len().saturating_sub(KEEP_LINES)..];
-    fs::write(path(dir), keep.join("\n") + "\n")
+    crate::config::write_atomic(&path(dir), (keep.join("\n") + "\n").as_bytes())
 }
 
 fn parse(line: &str) -> Option<Entry> {
@@ -76,6 +76,22 @@ pub fn for_host(dir: &Path, host: &str, limit: usize) -> Vec<Entry> {
 pub fn count_for_host(dir: &Path, host: &str) -> usize {
     let Ok(text) = fs::read_to_string(path(dir)) else { return 0 };
     text.lines().filter_map(parse).filter(|e| e.host == host).count()
+}
+
+/// Removes every session of `host` from the file. Lines of other hosts stay as they are. Gives how
+/// many sessions went. A missing file is nothing to remove.
+pub fn forget_host(dir: &Path, host: &str) -> io::Result<usize> {
+    let Ok(text) = fs::read_to_string(path(dir)) else { return Ok(0) };
+    let (gone, kept): (Vec<&str>, Vec<&str>) = text.lines().partition(|l| parse(l).is_some_and(|e| e.host == host));
+    if gone.is_empty() {
+        return Ok(0);
+    }
+    let mut out = kept.join("\n");
+    if !kept.is_empty() {
+        out.push('\n');
+    }
+    crate::config::write_atomic(&path(dir), out.as_bytes())?;
+    Ok(gone.len())
 }
 
 /// `45s`, `12m 03s`, `2h 05m`.

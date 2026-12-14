@@ -92,6 +92,11 @@ Sleep 1s
 Screenshot screens/plugins.png
 Sleep 500ms
 
+Tab
+Sleep 1s
+Screenshot screens/settings.png
+Sleep 500ms
+
 # Leave the TUI, then connect to show the themed prompt.
 Escape
 Sleep 1s

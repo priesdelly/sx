@@ -7,6 +7,8 @@ use crate::ssh_config;
 use std::process::ExitCode;
 
 const FLAGS: [&str; 4] = ["--options", "--dry-run", "--version", "--help"];
+/// `--on` only works as the first word.
+const FIRST_FLAG: &str = "--on";
 
 const BASH: &str = include_str!("completions/sx.bash");
 const ZSH: &str = include_str!("completions/sx.zsh");
@@ -161,7 +163,8 @@ pub fn candidates(words: &[String], hosts: &[String], cfg: &Config) -> Vec<Strin
         return Vec::new(); // a file, a port, a jump host: left to the shell
     }
     if cur.starts_with('-') {
-        return starting_with(FLAGS.map(String::from), cur);
+        let first = before.is_empty().then(|| FIRST_FLAG.to_string());
+        return starting_with(FLAGS.map(String::from).into_iter().chain(first), cur);
     }
     if host_word(before).is_some() {
         return Vec::new(); // the host is typed: the rest is a remote command

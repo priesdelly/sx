@@ -14,6 +14,7 @@ The remote bash then starts with your prompt and aliases.
 - [What you get](#what-you-get)
 - [Install](#install)
 - [Usage](#usage)
+- [Run a command on many hosts](#run-a-command-on-many-hosts)
 - [How it works](#how-it-works)
 - [TUI](#tui)
 - [Configurations](#configurations)
@@ -76,12 +77,61 @@ sx                                                                   # open the 
 sx [ssh args] <host>                                                 # like ssh, with your rc injected
 sx <host> --options <name>                                           # use the options named <name>, saved for the host (Ctrl-O in the TUI)
 sx --dry-run [ssh args] <host>                                       # print the ssh command, do not run it
+sx --on <hosts> [--jobs <n>] [ssh args] -- <command>                 # run a command on many hosts at the same time
 sx init [--presets]                                                  # create the snippet presets and the default profile, --presets adds the missing presets (off) and updates the older ones
 sx plugin <list|add|enable|disable|remove|status|refresh|move|init> ...  # manage the plugins, see Plugins
 sx completions <bash|zsh|fish|powershell|nushell>                    # print a completion script
 sx completions --install [bash|zsh|fish|powershell|nushell] [--yes]  # set up shell completion (asks first)
 sx --version                                                         # print the sx version (ssh's -V shows the ssh one)
 ```
+
+When an interactive session ends with the ssh exit code 255 after at least 30 seconds, the connection broke.
+sx then asks if it should connect again.
+`Enter` or `y` connects to the same host with the same options.
+Any other answer ends the session.
+sx does not ask for a session with a remote command, or when its input is not a terminal.
+A session that ends with 255 sooner means that ssh could not connect, so sx does not ask.
+To change the 30 seconds, use `Ask to reconnect after` in the [Settings page](#settings-page), or put `reconnect_after` in `config.toml`.
+`0` means sx never asks.
+
+```toml
+# config.toml
+
+reconnect_after = 10
+```
+
+## Run a command on many hosts
+
+`sx --on` runs one command on several hosts at the same time:
+
+```sh
+sx --on web1,web2,web3 -- uptime
+```
+
+`<hosts>` is a list of names separated by commas.
+`env:<name>` adds every host of that [environment](#environments).
+A host that is in two of these runs once.
+
+Each line of output starts with the name of its host.
+When all commands end, sx lists the hosts that did not end with 0.
+The exit code of sx is 0 when every host ended with 0, and 1 otherwise.
+
+- `--jobs <n>` sets how many hosts run at the same time.
+  The default is 8.
+- ssh options go before the `--`, as in `sx --on web1,web2 -p 2222 -- uptime`.
+  The command is everything after the first `--`.
+- Each host uses its own saved options and its own plugin arguments.
+  The `before_connect` hooks of the plugins run for each host, and each run goes to the history.
+- No password can be typed for a group, so ssh runs with `BatchMode`.
+  A host that needs a password ends with an error.
+- sx shows an escape code in the output as a replacement character.
+- sx opens no shell and sends no rc, because a command is not a login.
+
+If a host is in an environment that asks before connecting, sx asks one question for the whole group and names those hosts.
+It asks the same when a command in the line matches a guarded command of an environment.
+sx checks one command at a time, so it splits the line at `;`, `|`, `&` and a new line.
+It does not ask when its input is not a terminal.
+If `config.toml` cannot be read, sx stops, because it cannot know which hosts ask first.
 
 ## How it works
 
@@ -103,6 +153,7 @@ so do not put secrets in snippets.
 - [Profiles page](#profiles-page)
 - [Envs page](#envs-page)
 - [Plugins page](#plugins-page)
+- [Settings page](#settings-page)
 
 ### Navigation
 
@@ -112,7 +163,8 @@ While `sx` captures the mouse, the terminal cannot select text.
 `F2` toggles mouse capture.
 Most terminals also select text while you hold `Shift`.
 
-If the wheel or trackpad scrolls the wrong way, set `invert_scroll`:
+If the wheel or trackpad scrolls the wrong way, turn on `Invert the mouse wheel` in the [Settings page](#settings-page).
+You can also set `invert_scroll` in `config.toml`:
 
 ```toml
 # config.toml
@@ -150,6 +202,11 @@ You can also type a host that is not in the list, and connect to it directly.
 - `Ctrl-L` picks one of the host's named options and connects with them.
 - `Ctrl-S` cycles the sort column.
 - `Ctrl-R` reverses the sort order.
+- `Ctrl-D` deletes the selected host after a question.
+  It works for a host that only the history knows, such as one you typed with a mistake.
+  It removes the options and the favorite that you saved for the host, and its sessions from `history.tsv`.
+  The key hint shows only for such a host.
+  A host from `~/.ssh/config`, `~/.ssh/known_hosts` or a plugin stays in the list.
 
 ![The connection options form, with the jump host picker open](demo/screens/options.png)
 
@@ -160,6 +217,21 @@ It takes a profile name, or `off` to send nothing, and `Ctrl-K` picks one from a
 A profile that a plugin sets for the host still wins.
 The default options have no such field: the profile of the host is their profile.
 The `Ctrl-L` list shows the profile next to each named option.
+
+The `Keep-alive` field takes a number of seconds.
+sx passes it to ssh as `ServerAliveInterval`, so ssh sends a message that often and an idle session stays open.
+`0` turns it off for that host.
+
+To set one value for all hosts, use `Keep-alive` in the [Settings page](#settings-page), or put `keep_alive` in `config.toml`:
+
+```toml
+# config.toml
+
+keep_alive = 30
+```
+
+A host's own field wins over this value.
+A `ServerAliveInterval` in `~/.ssh/config` wins too.
 
 When the terminal is tall enough, a history pane shows under the list.
 It shows the last five sessions of the selected host: when, how long, how it ended.
@@ -224,6 +296,20 @@ The Plugins page lists the plugins in the order they run.
 >
 > When the TUI starts, sx asks the plugins for their hosts and content in the background.
 > A slow plugin makes the page wait.
+
+### Settings page
+
+The Settings page holds the options that are for all hosts.
+The tab is a gear at the far right of the tab bar.
+`Up` and `Down` choose an option.
+Each change is saved at once.
+
+- `Invert the mouse wheel` reverses the wheel in the TUI.
+- `Keep-alive` is the number of seconds between the keep-alive messages.
+  `Space` and `Right` go to the next value, and `Left` to the previous one.
+  A value that you wrote in `config.toml` stays, and the next step goes on from it.
+- `Ask to reconnect after` is the number of seconds a session must last before sx asks to [connect again](#usage) when the connection breaks.
+  `never` turns the question off.
 
 ## Configurations
 

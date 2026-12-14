@@ -43,6 +43,28 @@ fn saved_options_come_after_the_typed_arguments() {
     let args = |s: &str| s.split_whitespace().map(String::from).collect::<Vec<_>>();
     assert_eq!(with_options(args("-p 22 web"), &o), args("-p 22 web -p 2200"));
     assert_eq!(with_options(args("web -- ls"), &o), args("web -p 2200 -- ls"));
+    assert_eq!(with_options(args("web uptime"), &o), args("web -p 2200 uptime"), "a remote command stays last");
+}
+
+#[test]
+fn the_keep_alive_default_goes_before_the_host_and_gives_way() {
+    let args = |s: &str| s.split_whitespace().map(String::from).collect::<Vec<_>>();
+    let never = |_: &str| false;
+    assert_eq!(keep_alive_with(args("-p 22 web"), 30, never), args("-p 22 -o ServerAliveInterval=30 web"));
+    assert_eq!(keep_alive_with(args("web ls"), 30, never), args("-o ServerAliveInterval=30 web ls"));
+    assert_eq!(keep_alive_with(args("web"), 0, never), args("web"), "off by default");
+    assert_eq!(keep_alive_with(args("-o ServerAliveInterval=0 web"), 30, never), args("-o ServerAliveInterval=0 web"), "an option of the host wins");
+    assert_eq!(keep_alive_with(args("-oServerAliveInterval=5 web"), 30, never), args("-oServerAliveInterval=5 web"), "so does one typed without a space");
+    assert_eq!(keep_alive_with(args("web"), 30, |_| true), args("web"), "the ssh config wins");
+    assert_eq!(keep_alive_with(args("-p 22"), 30, never), args("-p 22"), "no host, nothing to add");
+}
+
+#[test]
+fn a_keep_alive_of_a_host_becomes_a_server_alive_option() {
+    let o = config::ConnOptions { keepalive: "60".to_string(), ..Default::default() };
+    assert!(o.is_set());
+    assert_eq!(o.ssh_args(), ["-o", "ServerAliveInterval=60"]);
+    assert_eq!(config::ConnOptions { keepalive: "0".to_string(), ..Default::default() }.ssh_args(), ["-o", "ServerAliveInterval=0"]);
 }
 
 #[test]
@@ -243,4 +265,41 @@ fn the_host_is_the_first_word_that_is_not_an_option_or_a_value() {
     assert_eq!(at(&["-o", "A=b", "--", "web"]), Some(3));
     assert_eq!(at(&["-v"]), None);
     assert_eq!(at(&[]), None);
+}
+
+#[test]
+fn windows_exit_minus_one_is_the_ssh_failure_code() {
+    assert_eq!(ssh_code(-1), 255);
+    assert_eq!(ssh_code(255), 255);
+    assert_eq!(ssh_code(0), 0);
+    assert_eq!(ssh_code(130), 130);
+}
+
+#[test]
+fn a_long_session_that_ends_with_255_was_dropped() {
+    use std::time::Duration;
+    let host = vec!["web1".to_string()];
+    let long = Duration::from_secs(120);
+    assert!(dropped(SshOutcome::Exited(255), long, &host, 30));
+    assert!(!dropped(SshOutcome::Exited(255), Duration::from_secs(5), &host, 30), "ssh never got in");
+    assert!(dropped(SshOutcome::Exited(255), Duration::from_secs(5), &host, 3), "a lower setting asks sooner");
+    assert!(!dropped(SshOutcome::Exited(255), long, &host, 0), "0 never asks");
+    assert!(!dropped(SshOutcome::Exited(0), long, &host, 30));
+    assert!(!dropped(SshOutcome::Exited(1), long, &host, 30));
+    assert!(!dropped(SshOutcome::Interrupted, long, &host, 30), "the user left");
+    assert!(!dropped(SshOutcome::Blocked, long, &host, 30));
+    let job = vec!["-p".to_string(), "22".to_string(), "web1".to_string(), "uptime".to_string()];
+    assert!(!dropped(SshOutcome::Exited(255), long, &job, 30), "a remote command is not tried again");
+    let with_options = vec!["-p".to_string(), "22".to_string(), "web1".to_string()];
+    assert!(dropped(SshOutcome::Exited(255), long, &with_options, 30));
+}
+
+#[test]
+fn only_yes_or_nothing_reconnects() {
+    for yes in ["", "\n", "y", "Y\n", " yes "] {
+        assert!(is_yes(yes), "{yes:?}");
+    }
+    for no in ["n", "N", "no", "x", "yep"] {
+        assert!(!is_yes(no), "{no:?}");
+    }
 }

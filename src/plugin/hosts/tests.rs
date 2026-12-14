@@ -622,3 +622,19 @@ fn content_that_is_not_valid_does_not_spoil_the_hosts_of_the_same_answer() {
     assert!(r.content[0].1.as_ref().unwrap_err().contains("../x"));
     assert!(r.hosts.unwrap().iter().any(|h| h.alias == "web1"), "the hosts are in the list");
 }
+
+#[test]
+fn a_keep_alive_of_a_plugin_becomes_a_server_alive_option() {
+    let p = script(|mut h| {
+        h[0].keepalive = Some(30);
+        h.push(HostItem { hostname: Some("10.0.0.1".into()), keepalive: Some(0), ..item("web1") });
+        h.push(HostItem { keepalive: Some(90_000), ..item("far") });
+        (h, false)
+    });
+    let (list, r) = chain(vec![("inv", p)], &base());
+    assert_eq!(r.results[0].1.as_ref().unwrap().dropped, 1, "more than a day is not valid");
+    assert_eq!(list[0].plugin_args, ["-o", "ServerAliveInterval=30"]);
+    let new = list.iter().find(|h| h.alias == "web1").unwrap();
+    assert_eq!(new.plugin_args, ["-o", "HostName=10.0.0.1", "-o", "ServerAliveInterval=0"]);
+    assert!(list[1].plugin_args.is_empty());
+}

@@ -449,9 +449,56 @@ fn tab_key_cycles_tabs() {
     key(&mut app, KeyCode::Tab);
     assert_eq!(app.tab, Tab::Plugins);
     key(&mut app, KeyCode::Tab);
+    assert_eq!(app.tab, Tab::Settings);
+    key(&mut app, KeyCode::Tab);
     assert_eq!(app.tab, Tab::Hosts);
     key(&mut app, KeyCode::BackTab);
-    assert_eq!(app.tab, Tab::Plugins);
+    assert_eq!(app.tab, Tab::Settings);
+}
+
+#[test]
+fn the_settings_tab_is_at_the_far_right_of_the_bar() {
+    let (_t, mut app) = app();
+    let screen = render(&mut app);
+    let bar = screen.lines().nth(1).unwrap();
+    assert!(bar.trim_end().trim_end_matches('│').trim_end().ends_with("⚙"), "{bar}");
+    let r = app.hits.tabs[5];
+    assert_eq!(r.x + r.width, 109, "the last tab ends at the border");
+    click(&mut app, r.x + 1, r.y);
+    assert_eq!(app.tab, Tab::Settings);
+}
+
+#[test]
+fn the_settings_page_changes_the_global_options_and_saves_them() {
+    let (t, mut app) = app();
+    app.switch_tab(Tab::Settings);
+    let screen = render(&mut app);
+    assert!(screen.contains("Invert the mouse wheel") && screen.contains("Keep-alive"), "{screen}");
+    assert!(!app.cfg.invert_scroll && app.cfg.keep_alive == 0);
+    key(&mut app, KeyCode::Char(' '));
+    assert!(app.cfg.invert_scroll, "Space turns the wheel setting on");
+    key(&mut app, KeyCode::Down);
+    key(&mut app, KeyCode::Right);
+    key(&mut app, KeyCode::Right);
+    assert_eq!(app.cfg.keep_alive, 30);
+    key(&mut app, KeyCode::Left);
+    assert_eq!(app.cfg.keep_alive, 15);
+    assert!(render(&mut app).contains("15 s"));
+    let saved = config::Config::load(t.path()).unwrap();
+    assert!(saved.invert_scroll && saved.keep_alive == 15, "the page saves at once");
+    key(&mut app, KeyCode::Left);
+    assert_eq!(app.cfg.keep_alive, 0);
+    key(&mut app, KeyCode::Down);
+    assert!(render(&mut app).contains("Ask to reconnect after") && render(&mut app).contains("30 s"));
+    key(&mut app, KeyCode::Right);
+    assert_eq!(app.cfg.reconnect_after, 60);
+    key(&mut app, KeyCode::Left);
+    key(&mut app, KeyCode::Left);
+    key(&mut app, KeyCode::Left);
+    assert_eq!(app.cfg.reconnect_after, 0);
+    assert!(render(&mut app).contains("never"));
+    let saved = config::Config::load(t.path()).unwrap();
+    assert_eq!(saved.reconnect_after, 0, "0 is kept, it is not the default");
 }
 
 #[test]
@@ -1893,12 +1940,14 @@ fn ctrl_o_edits_the_connection_options_of_a_host() {
     key(&mut app, KeyCode::Tab);
     typed(&mut app, "bastion");
     key(&mut app, KeyCode::Tab);
+    typed(&mut app, "3x0"); // the keep-alive takes digits only
+    key(&mut app, KeyCode::Tab);
     typed(&mut app, "-o ForwardAgent=yes");
     ctrl(&mut app, 's'); // save
 
     let p = &app.cfg.hosts["alpha"];
     assert_eq!((p.user.as_str(), p.port.as_str(), p.identity.as_str()), ("root", "2222", "~/.ssh/work"));
-    assert_eq!((p.jump.as_str(), p.args.as_str()), ("bastion", "-o ForwardAgent=yes"));
+    assert_eq!((p.jump.as_str(), p.keepalive.as_str(), p.args.as_str()), ("bastion", "30", "-o ForwardAgent=yes"));
     assert_eq!(Config::load(&app.dir).unwrap().hosts["alpha"], *p, "saved");
     let screen = render(&mut app);
     assert!(!screen.contains("connection options"), "form closed: {screen}");
@@ -1908,7 +1957,7 @@ fn ctrl_o_edits_the_connection_options_of_a_host() {
     assert_eq!(
         app.pending_connect,
         Some(
-            ["-l", "root", "-p", "2222", "-i", "~/.ssh/work", "-J", "bastion", "-o", "ForwardAgent=yes", "alpha"]
+            ["-l", "root", "-p", "2222", "-i", "~/.ssh/work", "-J", "bastion", "-o", "ServerAliveInterval=30", "-o", "ForwardAgent=yes", "alpha"]
                 .map(String::from)
                 .to_vec()
         )
@@ -2177,7 +2226,7 @@ fn named_options_can_pick_a_profile_and_the_picker_shows_it() {
     let (_t, mut app) = app();
     app.cfg.profiles.insert("minimal".into(), Default::default());
     ctrl(&mut app, 'o');
-    for _ in 0..5 {
+    for _ in 0..6 {
         key(&mut app, KeyCode::Tab);
     }
     typed(&mut app, "x");
@@ -3772,7 +3821,7 @@ fn the_plugins_tab_fits_the_tab_bar_and_a_click_on_it_opens_it() {
     let (_t, mut app) = app();
     let screen = render(&mut app);
     assert!(screen.contains("Plugins"), "{screen}");
-    let r = *app.hits.tabs.last().unwrap();
+    let r = app.hits.tabs[4];
     click(&mut app, r.x + 1, r.y);
     assert_eq!(app.tab, Tab::Plugins);
 }
@@ -3969,4 +4018,59 @@ fn ctrl_c_closes_a_popup_and_does_not_quit() {
     assert!(matches!(app.mode, Mode::Normal) && !app.quit, "the prompt closes");
     ctrl(&mut app, 'c');
     assert!(app.quit, "with nothing open, Ctrl-C quits");
+}
+
+/// An app with the hosts of `app()` and a host that only the history knows, selected by name.
+fn app_with_a_history_host() -> (tempfile::TempDir, App) {
+    let (t, mut app) = app();
+    let mut hosts = app.hosts.clone();
+    hosts.push(HostEntry::new("typo-host", Source::History));
+    app.cfg.hosts.entry("typo-host".into()).or_default().favorite = true;
+    app.cfg.hosts.entry("alpha".into()).or_default().favorite = true;
+    app.cfg.save(&app.dir).unwrap();
+    crate::history::append(&app.dir, &crate::history::Entry { when: 1, host: "typo-host".into(), secs: 1, outcome: "failed".into() }).unwrap();
+    app.set_hosts(hosts);
+    typed(&mut app, "typo-host");
+    assert_eq!(app.history_host().as_deref(), Some("typo-host"), "an exact name selects the host");
+    (t, app)
+}
+
+#[test]
+fn ctrl_d_deletes_a_history_host_after_a_question() {
+    let (t, mut app) = app_with_a_history_host();
+    ctrl(&mut app, 'd');
+    assert!(matches!(app.mode, Mode::Confirm(Pending::Host(_))));
+    assert!(squash(&render(&mut app)).contains("Delete host typo-host from the history"));
+    key(&mut app, KeyCode::Char('n'));
+    assert!(app.hosts.iter().any(|h| h.alias == "typo-host"), "any other key keeps it");
+    ctrl(&mut app, 'd');
+    key(&mut app, KeyCode::Char('y'));
+    assert!(!app.hosts.iter().any(|h| h.alias == "typo-host"));
+    assert!(app.hosts.iter().any(|h| h.alias == "alpha"));
+    let saved = config::Config::load(t.path()).unwrap();
+    assert!(!saved.hosts.contains_key("typo-host"), "the config forgets it");
+    assert!(saved.hosts["alpha"].favorite, "the other hosts keep their options");
+    assert_eq!(crate::history::count_for_host(t.path(), "typo-host"), 0, "its sessions go too");
+}
+
+#[test]
+fn ctrl_d_leaves_a_host_from_the_ssh_files_alone() {
+    let (_t, mut app) = app();
+    typed(&mut app, "alpha");
+    assert_eq!(app.selected_host().map(|i| app.hosts[i].alias.as_str()), Some("alpha"));
+    ctrl(&mut app, 'd');
+    assert!(matches!(app.mode, Mode::Normal), "no question for a host that sx cannot delete");
+    assert!(squash(&render(&mut app)).contains("only a host from the history can be deleted"));
+    assert!(app.hosts.iter().any(|h| h.alias == "alpha"));
+}
+
+#[test]
+fn the_delete_hint_shows_only_for_a_history_host() {
+    let (_t, mut app) = app_with_a_history_host();
+    let screen = squash(&render(&mut app));
+    assert!(screen.contains("^D del") && !screen.contains("Tab next"), "{screen}");
+    assert!(bold_at(&mut app, "^D"));
+    app.set_filter("alpha");
+    let screen = squash(&render(&mut app));
+    assert!(screen.contains("Tab next") && !screen.contains("^D del"), "a host from the ssh files cannot be deleted");
 }

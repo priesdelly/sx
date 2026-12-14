@@ -39,10 +39,14 @@ pub fn valid(item: &HostItem) -> bool {
         && item.hostname.as_deref().is_none_or(|h| safe_word(h, ":%[]"))
         && item.user.as_deref().is_none_or(|u| safe_word(u, "+"))
         && item.port.is_none_or(|p| p > 0)
+        && item.keepalive.is_none_or(|k| k <= MAX_KEEPALIVE)
         && item.profile.as_deref().is_none_or(|p| safe_word(p, "/"))
         && item.env.as_deref().is_none_or(|e| safe_word(e, "/"))
         && item.snippets.iter().all(|s| safe_word(s, "/"))
 }
+
+/// The longest keep-alive interval that sx takes, in seconds (one day).
+pub const MAX_KEEPALIVE: u32 = 86_400;
 
 /// The most tags of one host, and the longest tag, key and value. The Hosts page shows them, so they
 /// stay short.
@@ -85,6 +89,7 @@ pub fn to_item(e: &HostEntry) -> HostItem {
         hostname: e.hostname.clone(),
         user: e.user.clone(),
         port: e.port.as_deref().and_then(|p| p.parse().ok()),
+        keepalive: e.info.keepalive,
         tags: e.info.tags.clone(),
         meta: e.info.meta.clone(),
         profile: e.info.profile.clone(),
@@ -196,6 +201,7 @@ pub fn interpret(current: &[HostEntry], items: &[HostItem], plugin: &str) -> Vec
             e.hostname = item.hostname.clone().or(e.hostname);
             e.user = item.user.clone().or(e.user);
             e.port = item.port.map(|p| p.to_string()).or(e.port);
+            e.info.keepalive = item.keepalive.or(e.info.keepalive);
             if !item.tags.is_empty() {
                 e.info.tags.clone_from(&item.tags);
             }
@@ -240,6 +246,11 @@ fn plugin_args(e: &HostEntry, base: Option<&HostEntry>) -> Vec<String> {
         && new(&e.port, |b| &b.port)
     {
         args.extend(["-p".to_string(), p.clone()]);
+    }
+    if let Some(k) = e.info.keepalive
+        && base.is_none_or(|b| b.info.keepalive != e.info.keepalive)
+    {
+        args.extend(["-o".to_string(), format!("ServerAliveInterval={k}")]);
     }
     args
 }

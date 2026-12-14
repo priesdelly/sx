@@ -1,6 +1,6 @@
 [package]
 name = "sx-ssh"
-version = "0.6.0"
+version = "0.7.0"
 edition = "2024"
 description = "Use your own shell prompt, aliases, vim and tmux settings on any server over ssh, with nothing installed there"
 license = "MIT"

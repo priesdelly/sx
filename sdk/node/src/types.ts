@@ -22,6 +22,12 @@ export interface Host {
   env?: string;
   /** Snippets of this plugin (`<plugin>/<name>`) that the host must get. The user cannot take them off. */
   snippets?: string[];
+  /**
+   * Seconds between keep-alive messages. sx passes it to ssh as `ServerAliveInterval`, and `0`
+   * turns keep-alive off for the host. The keep-alive that the user saved for the host wins.
+   * More than 86400 makes sx refuse the host.
+   */
+  keepalive?: number;
   /** Where the host came from. sx sets it in what it sends, and ignores it in what comes back. */
   source?: string;
 }

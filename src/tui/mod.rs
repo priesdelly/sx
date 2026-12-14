@@ -28,7 +28,8 @@ use crate::payload;
 use crate::prompt;
 use crate::ssh_config::{HostEntry, Source};
 
-const TAB_TITLES: [&str; 5] = ["Hosts", "Snippets", "Profiles", "Envs", "Plugins"];
+/// The last tab is the Settings page, a gear. It is drawn at the far right of the bar.
+const TAB_TITLES: [&str; 6] = ["Hosts", "Snippets", "Profiles", "Envs", "Plugins", "⚙"];
 const DOUBLE_CLICK: Duration = Duration::from_millis(400);
 
 /// The text boxes that a mouse drag can select in.
@@ -109,6 +110,7 @@ enum Tab {
     Profiles,
     Envs,
     Plugins,
+    Settings,
 }
 
 impl Tab {
@@ -117,7 +119,7 @@ impl Tab {
     }
 
     fn from_index(i: usize) -> Tab {
-        [Tab::Hosts, Tab::Snippets, Tab::Profiles, Tab::Envs, Tab::Plugins][i % TAB_TITLES.len()]
+        [Tab::Hosts, Tab::Snippets, Tab::Profiles, Tab::Envs, Tab::Plugins, Tab::Settings][i % TAB_TITLES.len()]
     }
 }
 
@@ -142,6 +144,8 @@ enum Pending {
     Profile(String),
     Env(String),
     Plugin(String),
+    /// Holds the alias of a host that only the history knows.
+    Host(String),
     /// Holds the name of the plugin that the user is asked to turn on. The review is in `plug_asking`.
     Enable(String),
     /// Holds the ssh arguments of the connection to make.
@@ -198,6 +202,7 @@ struct Hits {
     env_list: Rect,
     env_fields: Rect,
     plug_list: Rect,
+    set_list: Rect,
     prompt_list: Rect,
     chk_list: Rect,
     /// Snippet checklist grid, filled column by column: items per column and width of one cell.
@@ -264,6 +269,7 @@ pub struct App {
     /// The Plugins tab: the selected plugin, the approved content of the plugins, what the last
     /// refresh said about each, and the review that the user is asked about.
     plug_state: ListState,
+    set_state: ListState,
     plug_cache: crate::plugin::content::Cache,
     plug_notes: std::collections::BTreeMap<String, String>,
     plug_hosts_note: std::collections::BTreeMap<String, String>,
@@ -353,6 +359,7 @@ impl App {
             env_field: 0,
             env_buf: Editor::from_text(""),
             plug_state: ListState::default().with_selected(Some(0)),
+            set_state: ListState::default().with_selected(Some(0)),
             plug_cache: crate::plugin::content::load(&dir),
             plug_notes: Default::default(),
             plug_hosts_note: Default::default(),
@@ -526,6 +533,7 @@ impl App {
                     Tab::Profiles => self.on_key_profiles(k),
                     Tab::Envs => self.on_key_envs(k),
                     Tab::Plugins => self.on_key_plugins(k),
+                    Tab::Settings => self.on_key_settings(k),
                 }
             }
         }
@@ -619,6 +627,7 @@ impl App {
             Pending::Profile(n) => self.delete_profile(&n),
             Pending::Env(n) => self.delete_env(&n),
             Pending::Plugin(n) => self.remove_plugin(&n),
+            Pending::Host(n) => self.delete_host(&n),
             Pending::Enable(n) => self.approve_plugin(&n),
             Pending::Connect(args) => self.pending_connect = Some(args),
             Pending::Unsaved(_) => {}
@@ -729,6 +738,7 @@ impl App {
             Tab::Profiles => self.mouse_profiles(x, y, wheel, click),
             Tab::Envs => self.mouse_envs(x, y, wheel, click),
             Tab::Plugins => self.mouse_plugins(x, y, wheel, click),
+            Tab::Settings => self.mouse_settings(x, y, wheel, click),
         }
     }
 
@@ -744,6 +754,7 @@ impl App {
             Tab::Profiles => self.draw_profiles(f, body),
             Tab::Envs => self.draw_envs(f, body),
             Tab::Plugins => self.draw_plugins(f, body),
+            Tab::Settings => self.draw_settings(f, body),
         }
         if let Mode::HostForm(form) = &mut self.mode {
             form.keep_visible(hostedit::text_width(body.width));
@@ -761,27 +772,28 @@ impl App {
     fn draw_tabs(&mut self, f: &mut Frame, area: Rect) {
         let block = Block::bordered().title(format!(" sx {} ", env!("CARGO_PKG_VERSION")));
         let inner = block.inner(area);
-        let titles: Vec<Line> = TAB_TITLES
-            .iter()
-            .enumerate()
-            .map(|(i, t)| {
-                let style = if self.hover_tab == Some(i) { Style::new().add_modifier(Modifier::UNDERLINED) } else { Style::new() };
-                Line::styled(*t, style)
-            })
-            .collect();
-        let tabs = Tabs::new(titles)
-            .select(self.tab.index())
-            .highlight_style(Style::new().fg(Color::Black).bg(Color::Cyan))
-            .block(block);
+        let hover = |i: usize| if self.hover_tab == Some(i) { Style::new().add_modifier(Modifier::UNDERLINED) } else { Style::new() };
+        let highlight = Style::new().fg(Color::Black).bg(Color::Cyan);
+        // The last tab stands apart at the far right. The others are in a row from the left.
+        let (last, left) = TAB_TITLES.split_last().expect("there are tabs");
+        let titles: Vec<Line> = left.iter().enumerate().map(|(i, t)| Line::styled(*t, hover(i))).collect();
+        let tabs = Tabs::new(titles).select((self.tab.index() < left.len()).then_some(self.tab.index())).highlight_style(highlight).block(block);
         f.render_widget(tabs, area);
         // Tabs draws " title " cells separated by one divider column.
         self.hits.tabs.clear();
         let mut x = inner.x;
-        for t in TAB_TITLES {
+        for t in left {
             let w = t.len() as u16 + 2;
             self.hits.tabs.push(Rect::new(x, inner.y, w, 1));
             x += w + 1;
         }
+        // The gear has no space in front of it, only one behind it.
+        let w = Line::from(*last).width() as u16 + 1;
+        let far = Rect::new(inner.x + inner.width.saturating_sub(w), inner.y, w.min(inner.width), 1);
+        let at = left.len();
+        let style = if self.tab.index() == at { highlight } else { hover(at) };
+        f.render_widget(Paragraph::new(format!("{last} ")).style(style), far);
+        self.hits.tabs.push(far);
     }
 
     /// Vertical scrollbar along the right edge of `area`, only when `total` rows do not fit.
@@ -806,6 +818,7 @@ mod plugins;
 use hostedit::{HostForm, OptionsPicker};
 use pluginform::PluginForm;
 mod profiles;
+mod settings;
 mod snippets;
 use snippets::kind_color;
 mod terminal;

@@ -1,4 +1,5 @@
 mod bootstrap;
+mod broadcast;
 mod completions;
 mod config;
 mod editor;
@@ -13,7 +14,7 @@ mod ssh_config;
 mod tui;
 
 use std::env;
-use std::process::{Command, ExitCode};
+use std::process::{Command, ExitCode, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// The help with the config directory sx uses right now, and why it picked that one.
@@ -38,6 +39,8 @@ Usage:
   sx init [--presets]                                         create the snippet presets and default profile,
                                                               --presets adds the presets that are missing, switched off, and updates the older ones
   sx --dry-run [ssh args] <host>                              print the ssh command instead of running it
+  sx --on <hosts> [--jobs <n>] [ssh args] -- <command>        run a command on many hosts at the same time,
+                                                              <hosts> are names or env:<name>, separated by commas
   sx plugin list                                              show the plugins and if they are on
   sx plugin add [--yes] [--name <name>] -- <command> [args]   start a plugin, show what it offers and save it if you agree
   sx plugin add [--yes] [--name <name>] --url <url> [--token <token>]  start a plugin that is a server at a URL, show what it offers and save it if you agree
@@ -78,6 +81,7 @@ fn run_sx() -> ExitCode {
 
     match args.first().map(String::as_str) {
         None => return tui::run(),
+        Some("--on") => return broadcast::run(&args[1..]),
         Some("init") => return init(&args[1..]),
         Some("plugin") => return plugin::cmd::run(&args[1..]),
         Some("completions") => return completions::print(&args[1..]),
@@ -121,7 +125,7 @@ fn run_sx() -> ExitCode {
     (args, enforced) = with_plugin_args(args);
     if dry_run {
         // The hooks of the plugins do not run: they may have effects, and a dry run changes nothing.
-        let ssh_args = prepare_args_with(args, &enforced, chosen.as_deref());
+        let ssh_args = with_keep_alive(prepare_args_with(args, &enforced, chosen.as_deref()));
         println!("ssh {}", ssh_args.iter().map(|a| format!("{a:?}")).collect::<Vec<_>>().join(" "));
         return ExitCode::SUCCESS;
     }
@@ -133,7 +137,7 @@ fn run_sx() -> ExitCode {
         mark_used(&dir, &host);
     }
     // `as u8` would wrap a Windows status such as 0x100 to 0 (success).
-    ExitCode::from(u8::try_from(run_and_record(args, &host, &enforced, chosen.as_deref()).code()).unwrap_or(1))
+    ExitCode::from(u8::try_from(run_reconnecting(args, &host, &enforced, chosen.as_deref()).0.code()).unwrap_or(1))
 }
 
 /// Removes `--options NAME` (or `--options=NAME`) from anywhere in `args`, up to a `--`, and returns
@@ -259,11 +263,41 @@ fn host_index(args: &[String]) -> Option<usize> {
 }
 
 /// Adds the options after the arguments the user typed, so ssh, which keeps the first value of an
-/// option, prefers what was typed. They go before a `--`, after which ssh reads a command.
+/// option, prefers what was typed. They go before a `--`, or else right after the host. ssh reads
+/// options that follow the host, and takes the first word that is not one as the command, so a
+/// remote command must stay last.
 fn with_options(mut args: Vec<String>, o: &config::ConnOptions) -> Vec<String> {
-    let at = args.iter().position(|a| a == "--").unwrap_or(args.len());
+    let at = args.iter().position(|a| a == "--").or_else(|| host_index(&args).map(|h| h + 1)).unwrap_or(args.len());
     args.splice(at..at, o.ssh_args());
     args
+}
+
+/// Adds `ServerAliveInterval` from `keep_alive` in `config.toml`, unless the arguments already set it
+/// (a host's options, a hook, or the user's own `-o`) or `ssh -G` shows that `~/.ssh/config` does.
+fn with_keep_alive(args: Vec<String>) -> Vec<String> {
+    let secs = config::config_dir().and_then(|d| config::Config::load(&d).ok()).map_or(0, |c| c.keep_alive);
+    keep_alive_with(args, secs, ssh_sets_keep_alive)
+}
+
+/// [`with_keep_alive`] for a given `secs`, and a way to ask whether the ssh config sets it for a host.
+fn keep_alive_with(mut args: Vec<String>, secs: u32, in_ssh_config: impl FnOnce(&str) -> bool) -> Vec<String> {
+    let Some(at) = host_index(&args) else { return args };
+    if secs == 0 || args.iter().any(|a| a.to_ascii_lowercase().contains("serveraliveinterval")) || in_ssh_config(&args[at]) {
+        return args;
+    }
+    args.splice(at..at, ["-o".to_string(), format!("ServerAliveInterval={secs}")]);
+    args
+}
+
+/// True when `ssh -G host` reports a keep-alive interval, which only the ssh config files can set.
+fn ssh_sets_keep_alive(host: &str) -> bool {
+    let Ok(out) = Command::new("ssh").arg("-G").arg(host).stdin(Stdio::null()).stderr(Stdio::null()).output() else {
+        return false;
+    };
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .find_map(|l| l.strip_prefix("serveraliveinterval "))
+        .is_some_and(|n| n.trim().parse::<u32>().is_ok_and(|n| n > 0))
 }
 
 /// How an `ssh` run ended.
@@ -290,6 +324,12 @@ impl SshOutcome {
 /// Windows exit status of a process ended by Ctrl-C.
 const STATUS_CONTROL_C_EXIT: i32 = 0xC000_013Au32 as i32;
 
+/// ssh ends with `exit(-1)` when the connection breaks. Unix cuts that to 255, and Windows keeps all
+/// 32 bits, so it arrives as -1. Both mean the same.
+fn ssh_code(code: i32) -> i32 {
+    if code == -1 { 255 } else { code }
+}
+
 fn outcome_of(status: std::process::ExitStatus) -> SshOutcome {
     #[cfg(unix)]
     {
@@ -300,7 +340,7 @@ fn outcome_of(status: std::process::ExitStatus) -> SshOutcome {
     }
     match status.code() {
         Some(STATUS_CONTROL_C_EXIT) => SshOutcome::Interrupted,
-        Some(c) => SshOutcome::Exited(c),
+        Some(c) => SshOutcome::Exited(ssh_code(c)),
         None => SshOutcome::Exited(255), // killed by some other signal
     }
 }
@@ -311,6 +351,17 @@ fn outcome_of(status: std::process::ExitStatus) -> SshOutcome {
 /// set for hosts. The `before_connect` hooks run first, since they can set the profile, the
 /// environment and the snippets that go in the payload.
 pub fn run_and_record(args: Vec<String>, host: &str, enforced: &std::collections::BTreeMap<String, config::Enforced>, chosen: Option<&str>) -> SshOutcome {
+    run_and_record_with(args, host, enforced, chosen, run_ssh)
+}
+
+/// [`run_and_record`] with its own way to run ssh, so that a caller can capture the output.
+pub fn run_and_record_with(
+    args: Vec<String>,
+    host: &str,
+    enforced: &std::collections::BTreeMap<String, config::Enforced>,
+    chosen: Option<&str>,
+    run: impl FnOnce(&[String]) -> SshOutcome,
+) -> SshOutcome {
     let hooked = connect_hooks(host);
     let mut enforced = enforced.clone();
     if let Some(h) = &hooked {
@@ -329,13 +380,14 @@ pub fn run_and_record(args: Vec<String>, host: &str, enforced: &std::collections
     {
         args.splice(at..at, h.before.ssh_args.iter().cloned());
     }
+    let args = with_keep_alive(args);
     let args = args.as_slice();
     let started = std::time::Instant::now();
     let when = config::now_secs();
     if is_injected(args) {
         log::set_title(&format!("[sx] {host}"));
     }
-    let outcome = run_ssh(args);
+    let outcome = run(args);
     if let Some(h) = &hooked {
         let ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
         for line in plugin::hooks::after(&h.cfg, &h.dir, &h.target, outcome.code(), ms) {
@@ -353,6 +405,52 @@ pub fn run_and_record(args: Vec<String>, host: &str, enforced: &std::collections
         let _ = history::append(&dir, &entry);
     }
     outcome
+}
+
+/// Says if a session ended because the connection broke, and not because the user left or ssh never
+/// got in. ssh ends with 255 in both cases, so a session that lasted `after` seconds was working and
+/// a 255 at its end means it was cut. A session with a remote command is a job, so it is not tried again. `after` is the
+/// `reconnect_after` setting in seconds, and `0` means never.
+fn dropped(outcome: SshOutcome, lasted: std::time::Duration, args: &[String], after: u32) -> bool {
+    let has_command = host_index(args).is_some_and(|at| at + 1 < args.len());
+    after != 0 && outcome == SshOutcome::Exited(255) && lasted.as_secs() >= u64::from(after) && !has_command
+}
+
+/// True for an empty answer, `y` and `yes`.
+fn is_yes(answer: &str) -> bool {
+    matches!(answer.trim().to_ascii_lowercase().as_str(), "" | "y" | "yes")
+}
+
+/// Asks at the terminal whether to connect again. No terminal, or no answer, is a no.
+fn ask_reconnect(host: &str, lasted: std::time::Duration) -> bool {
+    use std::io::{IsTerminal, Write};
+    if !std::io::stdin().is_terminal() {
+        return false;
+    }
+    eprint!("sx: ssh ended with exit 255 after {}. Reconnect to {host}? [Y/n] ", history::format_secs(lasted.as_secs()));
+    let _ = std::io::stderr().flush();
+    let mut line = String::new();
+    std::io::stdin().read_line(&mut line).is_ok_and(|n| n > 0) && is_yes(&line)
+}
+
+/// Runs a session like [`run_and_record`], and asks to connect again when the connection broke in the
+/// middle of it. Gives the last outcome, and whether it asked, so that the caller does not ask twice.
+pub fn run_reconnecting(args: Vec<String>, host: &str, enforced: &std::collections::BTreeMap<String, config::Enforced>, chosen: Option<&str>) -> (SshOutcome, bool) {
+    let mut asked = false;
+    loop {
+        let started = std::time::Instant::now();
+        let outcome = run_and_record(args.clone(), host, enforced, chosen);
+        let lasted = started.elapsed();
+        let after = config::config_dir().and_then(|d| config::Config::load(&d).ok()).map_or(config::DEFAULT_RECONNECT_AFTER, |c| c.reconnect_after);
+        if !dropped(outcome, lasted, &args, after) {
+            return (outcome, asked);
+        }
+        asked = true;
+        if !ask_reconnect(host, lasted) {
+            return (outcome, asked);
+        }
+        log::info(format!("reconnecting to {host} ..."));
+    }
 }
 
 /// Puts what the hooks set for this connection over what the plugins set for the host. A profile or

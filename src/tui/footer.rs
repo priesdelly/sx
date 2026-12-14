@@ -46,6 +46,7 @@ impl App {
                     Pending::Profile(n) => format!("profile {n}"),
                     Pending::Env(n) => format!("environment {n}"),
                     Pending::Plugin(n) => format!("plugin {n}"),
+                    Pending::Host(n) => format!("host {n} from the history, with its saved options"),
                     Pending::Connect(_) | Pending::Unsaved(_) | Pending::Enable(_) => String::new(),
                 };
                 ask(format!(" Delete {what}? (y/N)"))
@@ -113,6 +114,7 @@ impl App {
                 ("Tab", "next"),
                 ("Esc", "quit"),
             ],
+            (_, Tab::Settings) => &[("↑/↓", "choose"), ("Space", "change"), ("←/→", "step"), ("Tab", "next"), ("Esc", "quit")],
             (_, Tab::Snippets) if self.editor_focus => &[("Ctrl-S", "save"), ("Esc", "done")],
             (_, Tab::Snippets) => {
                 &[("↑/↓", "choose"), ("Enter", "edit"), ("^N", "new"), ("^Y", "copy"), ("^D", "delete"), ("Tab", "next"), ("Esc", "quit")]
@@ -133,6 +135,13 @@ impl App {
         if matches!(self.mode, Mode::Normal) && self.tab == Tab::Hosts && !self.filter_text().is_empty() {
             for hint in hints.iter_mut().filter(|h| h.0 == "Esc") {
                 hint.1 = "clear";
+            }
+        }
+        // A host that only the history knows can be deleted. The hint takes the place of `Tab`, which
+        // would not fit beside it in 110 columns.
+        if matches!(self.mode, Mode::Normal) && self.tab == Tab::Hosts && self.history_host().is_some() {
+            for hint in hints.iter_mut().filter(|h| h.0 == "Tab") {
+                *hint = ("^D", "del");
             }
         }
         if !matches!(self.mode, Mode::Input(..) | Mode::HostSnippets(_) | Mode::HostForm(_) | Mode::OptionsPicker(_) | Mode::PluginForm(_)) {
