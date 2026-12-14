@@ -45,6 +45,8 @@ fn tls() -> Result<Arc<rustls::ClientConfig>, PluginError> {
             if roots.is_empty() {
                 return Err("the system has no root certificates to check the server".to_string());
             }
+            // The ring provider has no post-quantum groups. The other choice, aws-lc-rs, needs a C toolchain to build.
+            #[allow(deprecated)]
             let provider = Arc::new(rustls::crypto::ring::default_provider());
             let config = rustls::ClientConfig::builder_with_provider(provider)
                 .with_safe_default_protocol_versions()
